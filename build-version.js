@@ -14,10 +14,10 @@ for (const file of [
   fs.writeFileSync(file, touchIcon);
 }
 
-// 版付きのURLを更新し、HTMLとmanifestで古いアイコンが混在するのを防ぐ。
+// HTMLとmanifestで参照する画像・スタイル・スクリプトの版をそろえる。
 function versionUrls(text) {
   return text.replace(
-    /\b(icons\/icon-\d+\.png|manifest\.json|version\.js)\?v=[\w.-]+/g,
+    /\b(icons\/icon-\d+\.png|manifest\.json|style\.css|version\.js|app\.js|sync\.js)\?v=[\w.-]+/g,
     (_, url) => `${url}?v=${version}`
   );
 }
