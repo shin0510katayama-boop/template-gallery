@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05h — ドットのスタンプ</title>
+  <path d="M0 0H400V400H0Z" fill="#101F26"/>
+  <path d="M168 64H232V80H248V144H232V176H216V208H296V224H312V272H88V224H104V208H184V176H168V144H152V80H168Z" fill="#8EEAB6"/>
+  <path d="M168 80H200V96H184V128H168Z" fill="#E4FFE0"/>
+  <path d="M120 240H280" stroke="#101F26" stroke-width="16"/>
+  <path d="M88 304H312V336H88Z" fill="#FFDC5E"/>
+</svg>

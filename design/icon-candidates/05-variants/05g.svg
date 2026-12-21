@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05g — 金色のT印</title>
+  <path d="M0 0H400V400H0Z" fill="#65243B"/>
+  <path d="M163 64C123 64 107 94 120 124L138 166C146 183 138 197 122 197H106C87 197 79 205 75 224L68 259H257L250 224C246 205 238 197 219 197H203C187 197 179 183 187 166L205 124C218 94 203 64 163 64Z" fill="#FFE5CD"/>
+  <path d="M98 225H176" stroke="#65243B" stroke-width="18"/>
+  <path d="M83 300H228" stroke="#FFE5CD" stroke-width="25" stroke-linecap="round"/>
+  <circle cx="271" cy="266" r="83" fill="#65243B"/>
+  <circle cx="271" cy="266" r="66" fill="#F9CA6B"/>
+  <path d="M233 230H309V251H283V306H259V251H233Z" fill="#65243B"/>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05d — 横向きの印</title>
+  <path d="M0 0H400V400H0Z" fill="#162B51"/>
+  <path d="M63 200C63 160 91 143 123 155L172 175C187 181 201 174 201 154V132C201 112 212 101 232 97L267 90V310L232 303C212 299 201 288 201 268V246C201 226 187 219 172 225L123 245C91 257 63 240 63 200Z" fill="#B5DBFF"/>
+  <path d="M233 137V263" stroke="#162B51" stroke-width="20" stroke-linecap="round"/>
+  <path d="M314 89V311" stroke="#F7C866" stroke-width="26" stroke-linecap="round"/>
+</svg>
