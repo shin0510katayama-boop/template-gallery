@@ -32,6 +32,8 @@ node tools/sync-cli.mjs push      # 変更に印を付け、スマホ側の変�
 
 合言葉は `%USERPROFILE%\.template-sync\secret.txt`（またはTEMPLATE_SYNC_SECRET）から読む。work フォルダには一時保存（人名を含む）が入るので、gitに入れない。
 
+バイト業務のAIエージェント向け手順は [docs/baito-agent-handoff.md](docs/baito-agent-handoff.md) を参照。
+
 ## ローカルで確認する場合
 
 ```
