@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05c — 定型文の行</title>
+  <path d="M0 0H400V400H0Z" fill="#006E59"/>
+  <path d="M200 55C159 55 143 81 155 110L171 145C174 152 170 163 157 163H132C114 163 105 170 100 186L90 219H310L300 186C295 170 286 163 268 163H243C230 163 226 152 229 145L245 110C257 81 241 55 200 55Z" fill="#F3FAE0"/>
+  <path d="M143 191H257" stroke="#006E59" stroke-width="17" stroke-linecap="round"/>
+  <path d="M104 262H296M104 310H232" stroke="#FFDC61" stroke-width="25" stroke-linecap="round"/>
+</svg>

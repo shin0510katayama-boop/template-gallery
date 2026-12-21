@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05a — 丸い持ち手</title>
+  <path d="M0 0H400V400H0Z" fill="#103F35"/>
+  <path d="M200 63C156 63 129 88 129 123C129 148 141 163 156 175C164 181 165 194 159 202C154 209 145 211 134 211H127C103 211 87 230 87 255V266C87 273 92 278 99 278H301C308 278 313 273 313 266V255C313 230 297 211 273 211H266C255 211 246 209 241 202C235 194 236 181 244 175C259 163 271 148 271 123C271 88 244 63 200 63Z" fill="#A7E7BD"/>
+  <path d="M142 245H258" stroke="#103F35" stroke-linecap="round" stroke-width="20"/>
+  <path d="M116 317H284" stroke="#F2D158" stroke-linecap="round" stroke-width="35"/>
+</svg>

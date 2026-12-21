@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="400 0 400 400" fill="none">
+  <title>Template 02 — 紙を折った「T」</title>
+  <path d="M400 0H800V400H400V0Z" fill="#2548E8"/>
+  <path d="M476 88H724V154H632V316H564V154H476V88Z" fill="white"/>
+  <path d="M564 154H632L564 222V154Z" fill="#B9CAFF"/>
+  <path d="M476 88L526 154H476V88Z" fill="#E5ECFF"/>
+  <path d="M632 316L564 270V316H632Z" fill="#B9CAFF"/>
+</svg>

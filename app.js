@@ -1095,7 +1095,92 @@ btnDeleteTemplate.addEventListener("click", () => {
   render();
   showToast(`「${t.title}」を削除しました`);
 });
-document.getElementById("btn-new").addEventListener("click", openDialogForNew);
+
+// A normal click creates immediately. A hold offers the same action and JSON import.
+function setupCreateButton() {
+  const button = document.getElementById("btn-new");
+  const menu = document.getElementById("create-menu");
+  const create = document.getElementById("btn-create-template");
+  const hintKey = "templateCopier.createHintSeen.v1";
+  let press = null;
+  let ignoreClick = false;
+
+  function finishPress() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press = null;
+  }
+
+  function setMenuOpen(open) {
+    menu.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+    document.querySelector(".app-header").inert = open;
+    document.querySelector("main").inert = open;
+    (open ? create : button).focus({ preventScroll: true });
+  }
+
+  function showChoices() {
+    finishPress();
+    ignoreClick = true; // Releasing the hold may also generate a click on the +.
+    toast.hidden = true;
+    setMenuOpen(true);
+    try { localStorage.setItem(hintKey, "1"); } catch { /* storage unavailable */ }
+  }
+
+  button.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    ignoreClick = false;
+    if (!menu.hidden) return;
+    press = { x: e.clientX, y: e.clientY, timer: setTimeout(showChoices, 500) };
+  });
+  button.addEventListener("pointermove", (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) {
+      finishPress();
+      ignoreClick = true;
+    }
+  });
+  for (const event of ["pointerup", "pointercancel", "pointerleave"]) {
+    button.addEventListener(event, finishPress);
+  }
+  window.addEventListener("blur", finishPress);
+  button.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (menu.hidden) showChoices();
+  });
+  button.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown") return;
+    e.preventDefault();
+    showChoices();
+  });
+  button.addEventListener("click", (e) => {
+    if (e.detail && ignoreClick) return;
+    if (!menu.hidden) return setMenuOpen(false);
+    openDialogForNew();
+    dialog.addEventListener("close", () => {
+      try {
+        if (localStorage.getItem(hintKey)) return;
+        localStorage.setItem(hintKey, "1");
+        showToast("長押しで読み込みもできます");
+      } catch { /* The hint is optional when storage is unavailable. */ }
+    }, { once: true });
+  });
+  menu.addEventListener("click", (e) => {
+    if (e.target === menu) setMenuOpen(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) setMenuOpen(false);
+  });
+  create.addEventListener("click", () => {
+    setMenuOpen(false);
+    openDialogForNew();
+  });
+  document.getElementById("btn-import").addEventListener("click", () => {
+    setMenuOpen(false);
+    document.getElementById("import-file").click();
+  });
+}
+
+setupCreateButton();
 document.getElementById("btn-new-empty").addEventListener("click", openDialogForNew);
 
 grid.addEventListener("click", async (e) => {
@@ -1480,17 +1565,6 @@ document.getElementById("import-file").addEventListener("change", async (e) => {
 });
 
 render();
-
-// Keep the fixed header from overlapping content: measure its real height
-// (it wraps to two lines on narrow screens) and feed it back as padding.
-const appHeader = document.querySelector(".app-header");
-if (appHeader) {
-  const syncHeaderHeight = () => {
-    document.documentElement.style.setProperty("--header-h", `${appHeader.offsetHeight}px`);
-  };
-  new ResizeObserver(syncHeaderHeight).observe(appHeader);
-  syncHeaderHeight();
-}
 
 const versionEl = document.getElementById("app-version");
 if (versionEl) {

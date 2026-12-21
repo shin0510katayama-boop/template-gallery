@@ -1,406 +1,602 @@
 :root {
-  --bg: #f7f7f9;
-  --surface: #ffffff;
-  --text: #1c1c1e;
-  --text-muted: #6b6b70;
-  --border: #e2e2e6;
-  --accent: #111111;
-  --accent-hover: #2a2a2e;
-  --accent-text: #ffffff;
-  --danger: #dc2626;
-  /* Faint washes of the text color, for tinted blocks and hovers. They follow
-     --text, so the same two values work in both light and dark. */
-  --tint: color-mix(in srgb, var(--text) 5%, transparent);
-  --tint-strong: color-mix(in srgb, var(--text) 9%, transparent);
-  --radius: 10px;
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  color-scheme: light;
+  --navy: #162b51;
+  --gold: #f7c866;
+  --bg: #f2f5fa;
+  --surface: #fff;
+  --row: #f7f9fc;
+  --text: #14213d;
+  --heading: var(--navy);
+  --text-muted: #5d6b84;
+  --placeholder: #8a97ad;
+  --border: #d5deea;
+  --dashed: #c9d5e6;
+  --accent: var(--navy);
+  --accent-hover: #25436f;
+  --accent-text: #fff;
+  --danger: #c93b3b;
+  --tint: rgba(22, 43, 81, .05);
+  --tint-strong: #e6f1ff;
+  --branch-text: #3d5a88;
+  --shadow: 0 6px 20px rgba(22, 43, 81, .08);
+  --control-shadow: 0 2px 8px rgba(22, 43, 81, .06);
+  --backdrop: rgba(10, 20, 40, .55);
+  --radius: 12px;
+  --edge: max(16px, env(safe-area-inset-right));
+  --create-bottom: max(26px, env(safe-area-inset-bottom));
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #16161a;
-    --surface: #212126;
-    --text: #f0f0f2;
-    --text-muted: #a0a0a8;
-    --border: #34343a;
-    --accent: #f0f0f2;
-    --accent-hover: #ffffff;
-    --accent-text: #16161a;
-    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    color-scheme: dark;
+    --bg: #0f1e3b;
+    --surface: #182d55;
+    --row: #1e365f;
+    --text: #eef4ff;
+    --heading: #f5f9ff;
+    --text-muted: #b7c6e2;
+    --placeholder: #9db0d3;
+    --border: #36527f;
+    --dashed: #6b88b6;
+    --accent: #b5dbff;
+    --accent-hover: #d5ebff;
+    --accent-text: var(--navy);
+    --danger: #ff9999;
+    --tint: rgba(181, 219, 255, .08);
+    --tint-strong: #27446f;
+    --branch-text: #dceaff;
+    --shadow: 0 6px 20px rgba(3, 8, 20, .24);
+    --control-shadow: 0 2px 8px rgba(3, 8, 20, .2);
+    --backdrop: rgba(3, 8, 20, .66);
   }
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html {
   touch-action: manipulation;
+  scroll-padding-top: 60px;
 }
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
   background: var(--bg);
   color: var(--text);
-  touch-action: manipulation;
-  padding-top: var(--header-h, 64px);
+  line-height: 1.5;
+  letter-spacing: -.035em;
 }
 
-.app-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 16px 20px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 10;
+button, input, textarea, select {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  border: none;
+  min-width: 0;
 }
 
-.app-header h1 {
-  font-size: 1.25rem;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.app-icon {
-  border-radius: 6px;
-  display: block;
-}
-
-.header-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-main {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 20px;
-}
-
-.toolbar {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
-}
-
-#search {
-  flex: 1;
-  min-width: 200px;
+button {
+  cursor: pointer;
+  background: none;
+  padding: 0;
 }
 
 input, textarea, select {
-  font: inherit;
+  font-size: 16px;
+  background: var(--bg);
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 10px 12px;
+  padding: 10px 13px;
 }
 
-input:focus, textarea:focus, select:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
+::placeholder { color: var(--placeholder); opacity: 1; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .btn {
-  font: inherit;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 9px 14px;
-  cursor: pointer;
-  background: var(--surface);
-  color: var(--text);
+  background: var(--tint-strong);
+  color: var(--heading);
+  border-radius: 999px;
+  min-height: 48px;
+  padding: 0 15px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .btn-primary {
   background: var(--accent);
-  border-color: var(--accent);
   color: var(--accent-text);
+  font-weight: 700;
 }
-.btn-primary:hover { background: var(--accent-hover); }
-
-.btn-ghost:hover { background: var(--bg); }
 
 .btn-danger { color: var(--danger); }
+.btn-small { font-size: .85rem; min-height: 35px; padding: 0 12px; }
 
+/* 上の帯 */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 max(16px, (100% - 928px) / 2);
+  background: var(--navy);
+  border-bottom: 3px solid var(--gold);
+}
+
+.app-header .btn {
+  height: 30px;
+  min-height: 0;
+  background: rgba(255, 255, 255, .12);
+  color: #dce9fa;
+  font-size: 13px;
+  font-weight: 400;
+  padding: 0;
+  outline-color: #b5dbff;
+}
+
+#btn-export { width: 78px; }
+#btn-sync {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 68px;
+}
+
+#btn-sync::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7e93b5;
+}
+#btn-sync[data-state="on"]::before { background: currentColor; }
+#btn-sync[data-state="error"]::before { background: #ff9999; }
+
+/* 作成・読み込み */
+#btn-new {
+  position: fixed;
+  z-index: 12;
+  right: var(--edge);
+  bottom: var(--create-bottom);
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--navy);
+  box-shadow: 0 6px 16px rgba(22, 43, 81, .35);
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+#btn-new svg {
+  display: block;
+  margin: auto;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--navy);
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+html:has(#create-menu:not([hidden])) { overflow: hidden; }
+
+#create-menu {
+  position: fixed;
+  z-index: 11;
+  inset: 0;
+  background: rgba(10, 20, 40, .28);
+  touch-action: none;
+}
+
+.create-options {
+  position: absolute;
+  right: var(--edge);
+  bottom: calc(var(--create-bottom) + 52px + 12px);
+  width: min(248px, 100% - 32px);
+  padding: 6px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(10, 20, 40, .28);
+}
+
+.create-options button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 9px 2px 9px 8px;
+  border-radius: 15px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--heading);
+}
+
+.create-options svg {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 9px;
+  border-radius: 50%;
+  background: var(--tint-strong);
+}
+
+.create-options small {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+#btn-import { position: relative; margin-top: 1px; }
+#btn-import::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 54px;
+  right: 10px;
+  height: 1px;
+  background: var(--border);
+}
+
+/* 検索と絞り込み */
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 14px 16px calc(var(--create-bottom) + 64px);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.search-box {
+  position: relative;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.search-box svg {
+  position: absolute;
+  top: 14px;
+  left: 13px;
+  width: 18px;
+  height: 18px;
+  color: var(--placeholder);
+  pointer-events: none;
+}
+
+#search, select {
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--surface);
+}
+
+#search, #category-filter {
+  border-radius: 999px;
+  box-shadow: var(--control-shadow);
+}
+
+#search {
+  width: 100%;
+  height: 46px;
+  padding-left: 40px;
+}
+
+.select-box {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--heading);
+}
+
+.select-box::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+select {
+  max-width: 100%;
+  color: inherit;
+  -webkit-text-fill-color: currentColor;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+#category-filter {
+  min-width: 168px;
+  height: 36px;
+  padding: 0 28px 0 14px;
+  font-weight: 500;
+}
+
+select option { background: var(--surface); color: var(--heading); }
+
+/* カード */
 .template-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 14px;
-}
-.template-grid[hidden] {
-  display: none;
 }
 
 .template-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 14px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  padding: 18px;
+  background: var(--surface);
+  border-radius: 22px;
   box-shadow: var(--shadow);
-}
-
-.card-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 .card-title {
-  font-weight: 600;
   margin: 0;
-  word-break: break-word;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 28px;
+  color: var(--heading);
 }
 
 .card-category {
-  display: inline-block;
-  font-size: 0.75rem;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  padding: 2px 8px;
-  border-radius: 999px;
   align-self: flex-start;
+  max-width: 100%;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  line-height: 18px;
+  font-weight: 700;
+  border-radius: 999px;
+  background: var(--tint-strong);
+  color: var(--heading);
 }
 
-.branch-tabs {
+.branch-tabs, .field-row {
   display: flex;
   align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 6px;
 }
 
-.branch-tabs-label {
-  font-size: 0.72rem;
+.branch-tabs-label, .field-row-label {
+  max-width: 100%;
+  font-size: 11.5px;
   color: var(--text-muted);
-  flex-shrink: 0;
 }
 
 .branch-tab {
-  font: inherit;
-  font-size: 0.75rem;
-  border: 1px solid var(--border);
+  max-width: 100%;
+  background: var(--tint-strong);
+  color: var(--branch-text);
   border-radius: 999px;
-  padding: 3px 10px;
-  cursor: pointer;
-  background: var(--bg);
-  color: var(--text-muted);
+  font-size: 12.5px;
+  min-height: 28px;
+  padding: 3px 11px;
+  overflow-wrap: anywhere;
 }
 
 .branch-tab.active {
   background: var(--accent);
-  border-color: var(--accent);
   color: var(--accent-text);
+  font-weight: 700;
+}
+
+.field-row { align-items: flex-start; }
+.field-row-label { padding-top: 7px; }
+
+/* 高さは本文に合わせて自動調整し、カード内のスクロールを避ける。 */
+.field-input {
+  flex: 1 1 120px;
+  min-height: 32px;
+  padding: 4px 8px;
+  line-height: 22px;
+  border-radius: 10px;
+  border: 1px dashed var(--dashed);
+  resize: none;
+  overflow: hidden;
 }
 
 .btn-clear-inputs {
   align-self: flex-start;
-  font: inherit;
-  font-size: 0.72rem;
+  font-size: 11.5px;
+  line-height: 18px;
   color: var(--text-muted);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
   text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.btn-clear-inputs:hover {
-  color: var(--text);
+  text-underline-offset: 3px;
 }
 
-.saved-inputs-row {
+.card-preview {
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 22px;
+  margin: 6px 0 8px;
+  white-space: pre-wrap;
+  overflow: hidden;
+  max-height: 88px;
+  cursor: pointer;
+}
+
+.card-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.card-actions .btn {
+  flex: 1;
+  padding: 0 3px;
+  font-size: 14px;
+  min-height: 44px;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 60px 0;
+  color: var(--text-muted);
+}
+
+/* 一時保存とグループ */
+.saved-inputs-row, .saved-group, .saved-inputs-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+}
+
+.saved-inputs-row { gap: 6px; }
+.saved-group { gap: 4px; }
+.saved-group + .saved-group { margin-top: 4px; }
+.saved-group-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  text-align: left;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.saved-group-caret { flex: 0 0 14px; text-align: center; font-size: 11px; }
+.saved-group-name { overflow-wrap: anywhere; }
+.saved-group-count {
+  min-width: 19px;
+  padding: 0 6px;
+  font-weight: 400;
+  line-height: 20px;
+  text-align: center;
+  border-radius: 999px;
+  background: var(--tint-strong);
 }
 
 .saved-inputs-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: 4px;
 }
 
-.saved-input-item {
+.saved-input-item, .saved-selection-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  min-height: 40px;
+  gap: 4px 8px;
+  padding: 6px 9px;
+  background: var(--row);
+  border-radius: var(--radius);
 }
 
-.saved-input-name {
-  font-size: 0.8rem;
-  font-weight: 600;
-  word-break: break-word;
-}
+.saved-input-name { font-weight: 700; font-size: .8rem; }
+.saved-input-date { font-size: .7rem; color: var(--text-muted); margin-right: auto; letter-spacing: normal; }
+.saved-input-actions, .saved-inputs-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.saved-inputs-actions { gap: 6px; }
 
-.saved-input-date {
-  font-size: 0.7rem;
-  color: var(--text-muted);
-  margin-right: auto;
-}
-
-.saved-input-actions {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.btn-copy-saved,
-.btn-edit-saved,
-.btn-stop-editing,
-.btn-save-inputs,
-.btn-start-selection,
-.btn-toggle-all-selected,
-.btn-edit-selected,
-.btn-rename-selected,
-.btn-delete-selected,
-.btn-delete-saved,
-.btn-exit-selection {
-  font: inherit;
-  font-size: 0.72rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 8px;
-  cursor: pointer;
-  background: none;
-  color: var(--text);
+.saved-inputs-row button:not(.saved-group-head) {
+  font-size: 11.5px;
+  border-radius: 999px;
+  padding: 0 9px;
+  min-height: 28px;
+  color: var(--heading);
+  background: var(--bg);
   white-space: nowrap;
-  align-self: flex-start;
-}
-.btn-edit-saved:hover,
-.btn-stop-editing:hover,
-.btn-save-inputs:hover,
-.btn-start-selection:hover,
-.btn-toggle-all-selected:hover,
-.btn-edit-selected:hover,
-.btn-rename-selected:hover,
-.btn-exit-selection:hover {
-  background: var(--tint);
-}
-.btn-delete-selected,
-.btn-delete-saved {
-  color: var(--danger);
-}
-.btn-delete-saved:hover,
-.btn-delete-selected:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-.btn-delete-selected:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
-/* ---- 一時保存の選択モード ---- */
-
-.saved-inputs-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+.saved-inputs-row .saved-selection-bar button {
+  background: var(--surface);
+  min-height: 26px;
 }
+
+.saved-inputs-row button:is(.btn-copy-saved, .btn-stop-editing) {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.saved-inputs-row button:is(.btn-delete-selected, .btn-delete-saved) { color: var(--danger); }
+.btn-delete-selected:disabled { opacity: .4; cursor: default; }
 
 .saved-selection-bar {
-  display: flex;
-  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding-block: 7px;
   background: var(--tint);
 }
 
 .saved-selection-count {
-  font-size: 0.72rem;
+  font-size: 11.5px;
   color: var(--text-muted);
   margin-right: auto;
 }
 
-/* The row itself is the checkbox while selecting, so it has to look pressable. */
 .saved-input-item.selectable {
   cursor: pointer;
   user-select: none;
+  min-height: 33px;
 }
-.saved-input-item.selectable:hover {
-  background: var(--tint);
-}
-.saved-input-item.picked {
-  border-color: var(--accent);
+
+.saved-input-item.picked, .saved-input-item.editing {
+  box-shadow: inset 0 0 0 1px var(--accent);
   background: var(--tint-strong);
 }
 
 .saved-input-tick {
-  font-size: 0.95rem;
-  line-height: 1;
-  color: var(--text-muted);
-}
-.saved-input-item.picked .saved-input-tick {
-  color: var(--text);
-}
-
-/* The one-tap action on a saved input, so it reads as the primary thing to press. */
-.btn-copy-saved {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.btn-copy-saved:hover {
-  background: var(--accent-hover);
+  font-size: 0;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--text-muted);
+  border-radius: 2px;
+  margin-inline: 1px;
 }
 
-/* ---- 保存した入力の編集モード ---- */
-
-.template-card.editing {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), var(--shadow);
+.picked .saved-input-tick { border-color: var(--heading); }
+.picked .saved-input-tick::before {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 3px;
+  margin: 2px auto;
+  border: solid var(--heading);
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-45deg);
 }
 
+.template-card.editing { box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
 .editing-banner {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 2px 8px;
-  font-size: 0.78rem;
+  font-size: .78rem;
   font-weight: 700;
-  color: var(--text);
+  color: var(--heading);
   background: var(--tint-strong);
-  border-radius: 6px;
+  border-radius: var(--radius);
   padding: 6px 8px;
 }
 
-.editing-banner-hint {
-  font-size: 0.7rem;
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
-.saved-input-item.editing {
-  border-color: var(--accent);
-  background: var(--tint);
-}
-
+.editing-banner-hint { font-size: .7rem; font-weight: 400; color: var(--text-muted); }
 .saved-input-badge {
-  font-size: 0.65rem;
+  font-size: .65rem;
   font-weight: 700;
   color: var(--accent-text);
   background: var(--accent);
@@ -409,97 +605,87 @@ input:focus, textarea:focus, select:focus {
   white-space: nowrap;
 }
 
-.btn-stop-editing {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.btn-stop-editing:hover {
-  background: var(--accent-hover);
-}
-
-.card-preview {
-  color: var(--text-muted);
-  font-size: 0.875rem;
-  white-space: pre-wrap;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  flex: 1;
-}
-
-.card-preview[data-id] { cursor: pointer; }
-
-.card-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.card-actions .btn {
-  flex: 1;
-  padding: 7px 10px;
-  font-size: 0.875rem;
-}
-
-.empty-state {
-  text-align: center;
-  padding: 60px 20px;
-  color: var(--text-muted);
-}
-
+/* ダイアログ共通 */
 dialog {
   border: none;
-  border-radius: var(--radius);
+  border-radius: 24px;
   padding: 0;
   background: var(--surface);
   color: var(--text);
-  max-width: 480px;
-  width: 90vw;
+  width: min(480px, 100vw - 32px);
+  max-width: none;
+  max-height: none;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .25);
+  overflow: hidden;
 }
 
-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.5);
-}
+dialog::backdrop { background: var(--backdrop); }
 
-#template-form,
-#saved-input-form {
+dialog form {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  /* No bottom padding: the sticky action bar below supplies its own, so it can
-     sit flush against the bottom edge of the scroll area. */
   padding: 20px 20px 0;
   max-height: 85vh;
+  max-height: 85dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 12px 84px;
 }
 
-#template-form > *,
-#saved-input-form > * {
-  flex-shrink: 0;
+dialog form > * { flex-shrink: 0; }
+dialog form > input { height: 48px; }
+dialog h2 {
+  margin: 0 0 3px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 28px;
+  color: var(--heading);
+  overflow-wrap: anywhere;
 }
 
-#template-form h2,
-#saved-input-form h2 {
-  margin: 0 0 8px;
-  font-size: 1.1rem;
+dialog h2::after {
+  content: "";
+  display: block;
+  width: 28px;
+  height: 4px;
+  margin-top: 1px;
+  background: var(--gold);
+  border-radius: 2px;
 }
 
-#template-form label,
-#saved-input-form label {
-  font-size: 0.85rem;
+dialog label {
+  font-size: .85rem;
+  line-height: 21px;
   color: var(--text-muted);
   margin-top: 8px;
 }
 
-#field-body {
-  resize: vertical;
-  font-size: 0.9rem;
+/* 分岐や入力欄が増えても、保存ボタンは常に下に表示する。 */
+.dialog-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 71px;
+  margin: 10px -20px 0;
+  padding: 11px 20px;
+  background: var(--surface);
 }
 
-.body-action-row {
+#btn-delete-template, #btn-sync-disconnect { margin-right: auto; }
+
+/* 作成・編集 */
+#field-body {
+  resize: vertical;
+  height: 252px;
+  line-height: 1.55;
+}
+
+.body-action-row, .insert-existing-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -507,113 +693,89 @@ dialog::backdrop {
   margin-top: 8px;
 }
 
-.body-action-lead {
-  font-size: 0.8rem;
+.body-action-lead, .insert-existing-arrow {
+  font-size: .8rem;
   color: var(--text-muted);
   white-space: nowrap;
 }
 
 .body-action-row .btn-small {
-  margin-top: 0;
-  padding: 6px 10px;
-  font-size: 0.82rem;
+  font-size: .82rem;
+  padding: 0 11px;
+}
+
+#btn-make-field {
+  background: var(--surface);
+  border: 1px dashed var(--dashed);
 }
 
 .insert-existing-row {
-  display: flex;
-  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
   padding: 5px 8px;
   margin-top: 6px;
-  border-radius: var(--radius);
+  border-radius: 14px;
   background: var(--tint);
 }
 
-.insert-existing-row .btn-small {
-  margin-top: 0;
-}
-.insert-existing-row[hidden] {
-  display: none;
-}
-
-.insert-existing-arrow {
-  font-size: 0.78rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
+.insert-existing-arrow { font-size: .78rem; }
 #existing-field-select {
-  font-size: 0.82rem;
-  padding: 5px 8px;
+  min-width: 78px;
+  height: 31px;
+  padding: 0 23px 0 8px;
 }
+
+.insert-existing-row .select-box::after {
+  width: 6px;
+  height: 6px;
+  right: 9px;
+}
+.insert-existing-row .btn-small { background: var(--surface); }
 
 .editor-help {
   margin-top: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
+  padding: 10px 11px;
   border-radius: var(--radius);
   background: var(--tint);
-  font-size: 0.78rem;
+  font-size: .78rem;
   color: var(--text-muted);
 }
 
 .editor-help summary {
   cursor: pointer;
-  font-size: 0.8rem;
+  font-size: .8rem;
   font-weight: 600;
-  color: var(--text);
+  color: var(--heading);
 }
 
-.editor-help p {
-  margin: 8px 0 0;
-  line-height: 1.5;
-}
-
+.editor-help p { margin: 8px 0 0; }
 .editor-help b { color: var(--text); }
 
-/* ---- 分岐 / 入力欄 の一覧 ---- */
-
-.editor-section {
+.editor-section, .slots-editor, .slot-block, .slot-options {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 16px;
-}
-.editor-section[hidden] {
-  display: none;
 }
 
+.editor-section { margin-top: 16px; }
 .editor-section-title {
   display: flex;
   align-items: baseline;
   gap: 8px;
   margin: 0;
+  line-height: 21px;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--border);
-  font-size: 0.8rem;
+  font-size: .8rem;
   font-weight: 700;
-  color: var(--text-muted);
+  color: var(--heading);
 }
 
-.editor-count {
-  font-size: 0.72rem;
-  font-weight: 400;
-}
-
-.slots-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
+.editor-count { font-size: .72rem; font-weight: 400; color: var(--text-muted); }
+.slots-editor { gap: 10px; }
 .slot-block {
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  border-radius: var(--radius);
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
+  background: var(--tint-strong);
+  border-radius: 16px;
+  padding: 11px;
   gap: 8px;
 }
 
@@ -623,7 +785,6 @@ dialog::backdrop {
   align-items: center;
 }
 
-/* Position in the body, so a block is easy to match with the spot it controls. */
 .block-order {
   flex-shrink: 0;
   display: inline-flex;
@@ -633,23 +794,19 @@ dialog::backdrop {
   height: 20px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--tint-strong);
-  color: var(--text-muted);
-  font-size: 0.7rem;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: .7rem;
   font-weight: 700;
 }
 
-/* Tiny column captions — the inputs' placeholders vanish once they're filled in. */
 .slot-option-caption {
-  font-size: 0.68rem;
+  font-size: .68rem;
+  line-height: 17px;
   color: var(--text-muted);
   margin-bottom: -2px;
 }
-
-/* Line the caption up with the text inside the input below it, not the box edge. */
-.slot-option-caption span {
-  padding-left: 9px;
-}
+.slot-option-caption span { padding-left: 9px; }
 
 .slot-block:not(.field-block) .slot-option-caption,
 .slot-option-row {
@@ -659,168 +816,107 @@ dialog::backdrop {
   align-items: center;
 }
 
-.slot-label,
-.field-label {
-  flex: 1;
-  min-width: 0;
-  font-size: 0.85rem;
-  padding: 7px 10px;
-}
+.slot-block :is(input, textarea, button) { background: var(--surface); }
 
-.btn-remove-slot {
-  font: inherit;
-  font-size: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 10px;
-  cursor: pointer;
-  background: var(--surface);
+.slot-label, .field-label { flex: 1; height: 37px; padding: 0 13px; }
+.option-label, .option-text { height: 35px; padding: 0 10px; }
+.btn-remove-slot, .btn-remove-field, .btn-remove-option {
+  font-size: .75rem;
+  border-radius: 999px;
+  padding: 0 11px;
+  height: 34px;
   color: var(--danger);
   white-space: nowrap;
   flex-shrink: 0;
 }
-.btn-remove-slot:hover { background: var(--bg); }
+.btn-remove-option { font-size: 16px; width: 28px; height: 28px; padding: 0; }
+.btn-add-option { margin-top: 4px; align-self: flex-start; }
 
-.slot-options {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.option-label,
-.option-text {
-  font-size: 0.82rem;
-  padding: 6px 8px;
-  min-width: 0;
-}
-
-.btn-remove-option {
-  font: inherit;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  width: 28px;
-  height: 28px;
-  line-height: 1;
-  cursor: pointer;
-  background: var(--surface);
-  color: var(--danger);
-  flex-shrink: 0;
-}
-.btn-remove-option:hover { background: var(--bg); }
-
-/* Same shape as a branch block. The dashed edge is what tells them apart now
-   that neither one carries a color: a blank to fill in, not a choice to pick. */
 .field-block {
-  border-style: dashed;
+  background: var(--row);
+  border: 1px dashed var(--dashed);
+  padding: 10px;
 }
 
 .field-default {
-  font-size: 0.85rem;
+  padding: 3px 13px;
   resize: vertical;
-  min-height: 2.2em;
-  font-family: inherit;
+  min-height: 30px;
   width: 100%;
 }
 
-.btn-remove-field {
-  font: inherit;
-  font-size: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 10px;
-  cursor: pointer;
-  background: var(--surface);
-  color: var(--danger);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.btn-remove-field:hover { background: var(--bg); }
-
-.field-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.field-row-label {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  flex-shrink: 0;
-  padding-top: 6px;
-}
-
-.field-input {
-  flex: 1;
-  min-width: 120px;
-  font-size: 0.82rem;
-  padding: 5px 8px;
-  min-height: 1.9em;
-  line-height: 1.4;
-  font-family: inherit;
-  /* It grows to fit its content, so it never needs to scroll itself — and a
-     scrollable textarea inside the card list would steal page scrolls. */
-  resize: none;
-  overflow: hidden;
-}
-
-.body-preview {
-  border: 1px dashed var(--border);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-  font-size: 0.85rem;
+.body-preview, .preview-body {
+  border-radius: 14px;
+  padding: 10px 13px;
+  font-size: .85rem;
+  line-height: 1.55;
   white-space: pre-wrap;
-  color: var(--text);
-  background: var(--bg);
+  overflow-wrap: anywhere;
   max-height: 160px;
   overflow-y: auto;
+  background: var(--bg);
+  color: var(--text);
 }
 
-.btn-small {
-  align-self: flex-start;
-  padding: 6px 12px;
-  font-size: 0.85rem;
-  margin-top: 4px;
+/* 全文プレビュー */
+#preview-form h2 { margin: 0; }
+.preview-note {
+  margin: 1px 0 4px;
+  font-size: .8rem;
+  line-height: 21px;
+  color: var(--text-muted);
 }
 
-/* Stays reachable however long the branch/field list gets. */
-.dialog-actions {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 16px -20px 0;
-  padding: 12px 20px;
-  background: var(--surface);
-  border-top: 1px solid var(--border);
+.preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+  padding: 13px 15px;
+  font-size: .95rem;
+  line-height: 1.6;
+  user-select: text;
+  -webkit-user-select: text;
 }
-/* Kept apart from 保存/キャンセル so it is not hit on the way to them. */
-#btn-delete-template[hidden] {
-  display: none;
+
+/* 同期 */
+.sync-note {
+  margin: 0;
+  font-size: .85rem;
+  color: var(--text-muted);
 }
-#btn-delete-template {
-  margin-right: auto;
+
+.sync-status {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--tint);
+  font-size: .85rem;
+  line-height: 21px;
+  overflow-wrap: anywhere;
 }
 
 .toast {
   position: fixed;
-  bottom: 24px;
+  bottom: calc(var(--create-bottom) + 64px);
   left: 50%;
   transform: translateX(-50%);
   background: var(--text);
   color: var(--bg);
   padding: 10px 18px;
   border-radius: 999px;
-  font-size: 0.9rem;
+  font-size: .9rem;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   box-shadow: var(--shadow);
   animation: fade-in-out 1.8s ease forwards;
-  z-index: 100;
+  z-index: 15;
+  pointer-events: none;
 }
 
 @keyframes fade-in-out {
   0% { opacity: 0; transform: translate(-50%, 8px); }
-  15% { opacity: 1; transform: translate(-50%, 0); }
+  15% { opacity: 1; }
   85% { opacity: 1; }
   100% { opacity: 0; }
 }
@@ -828,135 +924,24 @@ dialog::backdrop {
 .app-version {
   text-align: center;
   padding: 8px 20px 20px;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  opacity: 0.7;
-}
-
-/* ---- 同期 ---- */
-#sync-form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 20px 20px 0;
-  max-height: 85vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-#sync-form > * { flex-shrink: 0; }
-
-#sync-form h2 {
-  margin: 0 0 8px;
-  font-size: 1.1rem;
-}
-
-#sync-form label {
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  margin-top: 8px;
-}
-
-/* Inputs stay at 16px so iOS does not zoom in when they get focus. */
-#sync-form input { font-size: 16px; }
-
-.sync-note {
-  margin: 0;
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.sync-status {
-  margin: 4px 0 0;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  background: var(--tint);
-  font-size: 0.85rem;
-}
-
-/* A small dot on the button says at a glance whether this device is syncing. */
-#btn-sync::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 6px;
-  border-radius: 50%;
-  vertical-align: middle;
-  background: var(--border);
-}
-#btn-sync[data-state="on"]::before { background: var(--text); }
-#btn-sync[data-state="error"]::before { background: var(--danger); }
-
-/* ---- 一時保存のグループ ---- */
-.saved-group { display: flex; flex-direction: column; gap: 4px; }
-.saved-group + .saved-group { margin-top: 6px; }
-
-.saved-group-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 4px 2px;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-.saved-group-caret { width: 0.9em; }
-.saved-group-count {
-  font-weight: 400;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--tint);
-}
-
-/* 16px keeps iOS from zooming into the field. */
-#saved-input-form input { font-size: 16px; }
-
-/* ---- 全文プレビュー ---- */
-#preview-form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 20px 20px 0;
-  max-height: 85vh;
-}
-
-#preview-form > * { flex-shrink: 0; }
-
-#preview-form h2 {
-  margin: 0;
-  font-size: 1.1rem;
-  overflow-wrap: anywhere;
-}
-
-.preview-note {
-  margin: 0 0 4px;
-  font-size: 0.8rem;
+  font-size: .72rem;
   color: var(--text-muted);
 }
 
-/* Only the text scrolls; the title and the buttons stay put. */
-#preview-form > .preview-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  font-size: 0.95rem;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--bg);
-  color: var(--text);
-  user-select: text;
-  -webkit-user-select: text;
+@media (hover: hover) {
+  .btn-ghost:hover, .create-options button:hover, .slot-block button:hover,
+  .branch-tab:not(.active):hover, .saved-inputs-row button:not(.saved-group-head):hover {
+    filter: brightness(.94);
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .app-header .btn:hover { background: rgba(255, 255, 255, .2); }
+  .btn-clear-inputs:hover { color: var(--text); }
+  .saved-input-item.selectable:not(.picked):hover { background: var(--tint); }
+}
+
+@media (max-width: 360px) {
+  .dialog-actions .btn { padding-inline: 9px; }
+  .card-actions .btn { font-size: 13px; }
+  .body-action-row { gap: 4px; }
+  .body-action-row .btn-small { padding-inline: 6px; }
 }

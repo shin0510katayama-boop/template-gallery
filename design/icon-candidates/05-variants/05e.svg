@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05e — 白地の線画</title>
+  <path d="M0 0H400V400H0Z" fill="#FFFFFF"/>
+  <path d="M173 203V181C173 162 148 134 148 108C148 79 170 63 200 63C230 63 252 79 252 108C252 134 227 162 227 181V203Z" fill="#AFE9C8"/>
+  <path d="M147 203H173V181C173 162 148 134 148 108C148 79 170 63 200 63C230 63 252 79 252 108C252 134 227 162 227 181V203H253C283 203 300 220 300 251V263H100V251C100 220 117 203 147 203Z" stroke="#10483F" stroke-width="23" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M173 203H227" stroke="#10483F" stroke-width="23"/>
+  <path d="M100 320H300" stroke="#EBA21D" stroke-width="25" stroke-linecap="round"/>
+</svg>

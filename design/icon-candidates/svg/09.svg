@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="1200 400 400 400" fill="none">
+  <title>Template 09 — 段落記号としおり</title>
+  <path d="M1200 400H1600V800H1200V400Z" fill="#682D43"/>
+  <path d="M1439 512H1513V724L1476 695L1439 724V512Z" fill="#D98288"/>
+  <path d="M1371 476H1483V513H1459V678H1483V714H1405V513H1379V714H1339V616C1296 614 1272 589 1272 550C1272 505 1307 476 1371 476Z" fill="#FFF0DA"/>
+  <path d="M1439 620H1513V660H1439V620Z" fill="#D98288"/>
+</svg>

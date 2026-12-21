@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05b — 斜めにひと押し</title>
+  <path d="M0 0H400V400H0Z" fill="#082F2A"/>
+  <g transform="translate(4 -1) rotate(-18 201 184)">
+    <path d="M201 55C162 55 144 78 154 110L176 165C181 181 175 193 159 193H140C117 193 106 205 102 227L96 261H306L300 227C296 205 285 193 262 193H243C227 193 221 181 226 165L248 110C258 78 240 55 201 55Z" fill="#8FE5B6"/>
+    <path d="M136 223H266" stroke="#082F2A" stroke-width="20"/>
+  </g>
+  <path d="M100 314H305" stroke="#FFDB59" stroke-width="26" stroke-linecap="round"/>
+  <path d="M68 259L83 267M87 215L96 230" stroke="#FFDB59" stroke-width="15" stroke-linecap="round"/>
+</svg>

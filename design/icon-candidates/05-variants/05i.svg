@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05i — 下向き・原案の持ち手</title>
+  <path d="M0 0H400V400H0Z" fill="#162B51"/>
+  <path d="M200 63C240 63 257 91 245 123L225 172C219 187 226 201 246 201H268C288 201 299 212 303 232L310 267H90L97 232C101 212 112 201 132 201H154C174 201 181 187 175 172L155 123C143 91 160 63 200 63Z" fill="#B5DBFF"/>
+  <path d="M137 233H263" stroke="#162B51" stroke-width="20" stroke-linecap="round"/>
+  <path d="M89 314H311" stroke="#F7C866" stroke-width="26" stroke-linecap="round"/>
+</svg>

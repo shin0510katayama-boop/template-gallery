@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="1600 0 400 400" fill="none">
+  <title>Template 05 — 定型文のスタンプ</title>
+  <path d="M1600 0H2000V400H1600V0Z" fill="#103F35"/>
+  <path d="M1698 312H1902" stroke-width="26" stroke-linecap="round" stroke="#F2D158"/>
+  <path d="M1800 74C1758 74 1744 104 1756 132L1777 181V200H1741C1723 200 1712 209 1708 227L1700 263H1900L1892 227C1888 209 1877 200 1859 200H1823V181L1844 132C1856 104 1842 74 1800 74Z" fill="#A7E7BD"/>
+  <path d="M1740 229H1860" stroke-width="24" stroke="#103F35"/>
+</svg>

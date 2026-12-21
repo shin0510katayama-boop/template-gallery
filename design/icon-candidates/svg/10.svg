@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="1600 400 400 400" fill="none">
+  <title>Template 10 — 青紫のフォルダ</title>
+  <defs>
+    <linearGradient id="paint0_linear_1_2" x1="1680" y1="520" x2="1920" y2="690" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#37E8F2"/>
+    <stop offset="1" stop-color="#A875FF"/>
+    </linearGradient>
+    <linearGradient id="paint1_linear_1_2" x1="1680" y1="520" x2="1920" y2="690" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#37E8F2"/>
+    <stop offset="1" stop-color="#A875FF"/>
+    </linearGradient>
+    <linearGradient id="paint2_linear_1_2" x1="1680" y1="520" x2="1920" y2="690" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#37E8F2"/>
+    <stop offset="1" stop-color="#A875FF"/>
+    </linearGradient>
+    <linearGradient id="paint3_linear_1_2" x1="1680" y1="520" x2="1920" y2="690" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#37E8F2"/>
+    <stop offset="1" stop-color="#A875FF"/>
+    </linearGradient>
+  </defs>
+  <path d="M1600 400H2000V800H1600V400Z" fill="#11121B"/>
+  <path d="M1744 574V482H1866L1898 514V602" fill="#11121B" stroke-width="24" stroke-linejoin="round" stroke="url(#paint0_linear_1_2)"/>
+  <path d="M1866 482V518H1898" stroke-width="24" stroke-linejoin="round" stroke="url(#paint1_linear_1_2)"/>
+  <path d="M1740 702H1694C1686 702 1682 698 1682 690V550H1732L1759 580H1906C1914 580 1918 584 1918 592V690C1918 698 1914 702 1906 702H1860" fill="#11121B" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" stroke="url(#paint2_linear_1_2)"/>
+  <path d="M1800 618V718M1841 677L1800 718L1759 677" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" stroke="url(#paint3_linear_1_2)"/>
+</svg>
