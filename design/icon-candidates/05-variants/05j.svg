@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 05j — 下向き・丸い持ち手</title>
+  <path d="M0 0H400V400H0Z" fill="#162B51"/>
+  <path d="M200 63C244 63 271 88 271 123C271 148 259 163 244 175C232 185 235 201 254 201H268C288 201 299 212 303 232L310 267H90L97 232C101 212 112 201 132 201H146C165 201 168 185 156 175C141 163 129 148 129 123C129 88 156 63 200 63Z" fill="#B5DBFF"/>
+  <path d="M137 233H263" stroke="#162B51" stroke-width="20" stroke-linecap="round"/>
+  <path d="M89 314H311" stroke="#F7C866" stroke-width="26" stroke-linecap="round"/>
+</svg>
