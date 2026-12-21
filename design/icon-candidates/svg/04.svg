@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="1200 0 400 400" fill="none">
+  <title>Template 04 — 手書きの付箋</title>
+  <path d="M1200 0H1600V400H1200V0Z" fill="#F6C935"/>
+  <path d="M1280 76H1520V252L1452 320H1280V76Z" fill="#FFF09A"/>
+  <path d="M1452 252H1520L1452 320V252Z" fill="#E5A51B"/>
+  <path d="M1321 160C1341 130 1352.33 128.333 1355 155L1351 193C1369.67 149 1384 133.667 1394 147C1400.67 156.333 1399.33 171.333 1390 192C1410.67 156 1427 140.667 1439 146C1447.67 149.333 1448.67 160.667 1442 180L1468 164M1324 242C1354.67 229.333 1383.67 225.333 1411 230" stroke-width="25" stroke-linecap="round" stroke-linejoin="round" stroke="#282716"/>
+</svg>

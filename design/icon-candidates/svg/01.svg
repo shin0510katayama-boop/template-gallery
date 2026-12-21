@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 400 400" fill="none">
+  <title>Template 01 — 重ねた紙でコピー</title>
+  <path d="M0 0H400V400H0V0Z" fill="white"/>
+  <path d="M96 250H220V84H96V250Z" fill="white" stroke-width="28" stroke-linejoin="round" stroke="#101010"/>
+  <path d="M154 126H290C303.333 126 310 132.667 310 146V302C310 315.333 303.333 322 290 322H154C140.667 322 134 315.333 134 302V146C134 132.667 140.667 126 154 126Z" fill="#101010"/>
+  <path d="M180 182H264M180 236H240" stroke-width="26" stroke-linecap="square" stroke="white"/>
+</svg>

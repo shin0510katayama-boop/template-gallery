@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="800 400 400 400" fill="none">
+  <title>Template 08 — 折り紙の白鳥</title>
+  <path d="M800 400H1200V800H800V400Z" fill="#F4C4A9"/>
+  <path d="M1020 662L1045 518L1081 483H1106L1128 521H1084L1076 654L1046 694L1020 662Z" fill="#192F49"/>
+  <path d="M1106 483L1128 521H1086L1106 483Z" fill="#EC743A"/>
+  <path d="M872 566L945 604L1072 638L1043 700H945L872 566Z" fill="#192F49"/>
+  <path d="M892 516L1045 642L945 667L892 516Z" fill="#F48143"/>
+  <path d="M892 516L976 627L945 667L892 516Z" fill="#FFAB70"/>
+  <path d="M945 667L1072 638L1043 700H945V667Z" fill="#254763"/>
+</svg>
