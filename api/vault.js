@@ -13,7 +13,8 @@
 //
 // `line` names an unbroken run of data. It survives every switch that carries everything
 // along, and changes when a vault is started from one device's copy (reset); devices use
-// it to tell whether what they last agreed on still means anything.
+// it to tell whether what they last agreed on still means anything. The first switch
+// names it sync:<version>, the last version of the readable data that went into it.
 //
 // Redis: template:vault = id of the active vault; template:vault:<vid>:meta / :items /
 // :day:<YYYY-MM-DD>. A daily copy is the state before that day's successor first wrote;
@@ -55,7 +56,7 @@ if ARGV[4] == 'vault' and redis.call('HGET', KEYS[6], 'rev') ~= ARGV[5] then ret
 local line = ARGV[8]
 if ARGV[4] == 'vault' then line = redis.call('HGET', KEYS[6], 'line') or line end
 if ARGV[4] == 'sync' and redis.call('EXISTS', KEYS[4]) == 1 then
-  line = redis.call('HGET', KEYS[4], 'line') or 'sync'
+  line = redis.call('HGET', KEYS[4], 'line') or ('sync:' .. ARGV[5])
   redis.call('RENAME', KEYS[4], KEYS[5])
   redis.call('HSET', KEYS[4], 'v', tonumber(ARGV[5]) + 1)
 end

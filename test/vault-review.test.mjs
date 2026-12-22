@@ -276,3 +276,111 @@ test("画面の部品がそろっている", () => {
   assert.ok(ids.length > 20);
   for (const id of ids) assert.ok(html.includes(`id="${id}"`), id);
 });
+
+// ---- 再確認の指摘 ----
+/** After others have moved on: one entry in Comiru, one emptied, one renamed. */
+async function moveOn(w, ph, pc) {
+  await pc.pull();
+  pc.edit((x) => { x.savedInputs = x.savedInputs.filter((s) => s.name !== NAMES[0]); });
+  await pc.push();
+  await ph.settle();
+  ph.rename(NAMES[1], "架空 改名");
+}
+const marks = (list) => list.map((s) => [s.name, s.values.f1, FrameVault.isDone(s)]);
+
+for (const version of ["1.16", "1.16の後に今の版", "now"]) {
+  test(`遅れて鍵を入れた端末（${version}で同期済み）は、転記済み・空にした文・名前を戻さない`, async (t) => {
+    const w = await world(t, { saved: [...frames(), entry("d", "架空 四郎", "7", "消す文")] });
+    const [ph, first, pc] = [w.phone("now"), w.phone(version.split("の")[0]), w.pc("now")];
+    await ph.settle(); await first.settle();
+    const late = version.includes("の") ? w.phone("now", first.store) : first;
+    if (late !== first) await late.settle();
+    const code = await FrameVault.newKey();
+    await ph.sync.setKey(code); pc.setKey(code);
+    await ph.sync.encrypt();
+    await moveOn(w, ph, pc);
+    ph.type("架空 四郎", "");
+    await ph.settle();
+    // Opened without a 鍵 first, then again with one.
+    const opened = w.phone("now", late.store);
+    await assert.rejects(opened.settle(), /鍵がありません/);
+    const joined = w.phone("now", opened.store);
+    joined.type(NAMES[2], "未送信の文");
+    await joined.sync.setKey(code);
+    await joined.settle();
+    const client = await FrameVault.connect({ code, url: w.vaultUrl });
+    assert.deepEqual(marks((await client.read()).data.templates[0].savedInputs), [
+      [NAMES[0], TEXTS[NAMES[0]], true], ["架空 改名", "", false], [NAMES[2], "未送信の文", false], ["架空 四郎", "", false],
+    ]);
+    await pc.pull();
+    assert.equal(pc.view().templates[0].savedInputs.length, 3);
+  });
+}
+test("鍵を失った端末からの作り直しの後も、遅れて入った端末は転記済みと名前を戻さない", async (t) => {
+  const { w, ph, pc, other } = await switched(t);
+  const [late, lost] = [await other(), await other()];
+  const again = w.phone("now", withoutKey(lost));
+  const next = await FrameVault.newKey();
+  await again.sync.replaceKey(next);
+  pc.setKey(next);
+  await ph.sync.setKey(next);
+  await moveOn(w, ph, pc);
+  await ph.settle();
+  await late.sync.setKey(next);
+  await late.settle();
+  const client = await FrameVault.connect({ code: next, url: w.vaultUrl });
+  assert.deepEqual(marks((await client.read()).data.templates[0].savedInputs), [
+    [NAMES[0], TEXTS[NAMES[0]], true], ["架空 改名", "", false], [NAMES[2], TEXTS[NAMES[2]], false],
+  ]);
+});
+test("切り替えに加わる前の端末が、古い版へ戻していた間に書いた文は、鍵を入れても消えない", async (t) => {
+  const w = await world(t, { saved: frames() });
+  const [ph, late] = [w.phone("now"), w.phone("1.16")];
+  await ph.settle(); await late.settle();
+  const code = await FrameVault.newKey();
+  await ph.sync.setKey(code);
+  await ph.sync.encrypt();
+  w.useServer("1.16");
+  late.type(NAMES[1], "戻していた間の文");
+  await late.settle();
+  w.useServer("now");
+  const joined = w.phone("now", late.store);
+  await joined.sync.setKey(code);
+  await joined.settle();
+  await ph.settle();
+  assert.deepEqual(ph.frames(), { ...TEXTS, [NAMES[1]]: "戻していた間の文" });
+});
+test("途中で止まった rollback の後に空にした文・消した枠は、次の rollback で戻らない", async (t) => {
+  const { w, ph, pc } = await switched(t);
+  w.fault = (x) => (x === "vault:close" ? "before" : null);
+  await assert.rejects(pc.cli("rollback"));
+  w.fault = null;
+  ph.type(NAMES[0], "");
+  ph.remove(NAMES[2]);
+  ph.type(NAMES[1], "後から書いた文");
+  await ph.settle();
+  await pc.cli("rollback");
+  assert.deepEqual(w.frames(), { [NAMES[0]]: "", [NAMES[1]]: "後から書いた文" });
+  const old = w.phone("1.16");
+  await old.settle();
+  assert.deepEqual(old.frames(), w.frames());
+});
+for (const harm of ["抜けた", "壊れた"]) {
+  test(`サーバーの枠が${harm}後も、「鍵を作り直す」で端末の枠から復旧できる`, async (t) => {
+    const { w, ph, client, other } = await switched(t);
+    const second = await other();
+    second.type(NAMES[1], "別の端末の新しい文");
+    await second.settle();
+    const items = w.store.db.get(`template:vault:${(await client.read()).vid}:items`);
+    const [id] = Object.keys(items);
+    if (harm === "抜けた") delete items[id];
+    else items[id] = `${"A".repeat(16)}.AAAA`;
+    await assert.rejects(ph.settle(), /鍵を作り直す/);
+    const next = await FrameVault.newKey();
+    assert.equal(await ph.sync.replaceKey(next), 3);
+    assert.deepEqual(ph.frames(), TEXTS);
+    await second.sync.setKey(next);
+    await second.settle(); await ph.settle();
+    assert.deepEqual(ph.frames(), { ...TEXTS, [NAMES[1]]: "別の端末の新しい文" });
+  });
+}

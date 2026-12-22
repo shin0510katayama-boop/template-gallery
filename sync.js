@@ -28,8 +28,9 @@ const TemplateSync = (() => {
   let snapshot = new Map();
   /** template id -> ids of its 一時保存 as last written, to spot which ones were deleted. */
   let entryIds = new Map();
-  /** `line` says which run of data it belongs to (see api/vault.js).
-   * @type {{templates:Object[],deleted:Object<string,number>,line?:string}|null} */
+  /** `line` says which run of data it belongs to (see api/vault.js), `at` the version of
+   * the readable storage it came from, if it did.
+   * @type {{templates:Object[],deleted:Object<string,number>,line?:string,at?:number}|null} */
   let base = null;
   let syncing = false;
   let again = false;
@@ -69,18 +70,23 @@ const TemplateSync = (() => {
   function loadBase() {
     try {
       const saved = JSON.parse(localStorage.getItem(SYNC_BASE_KEY) || "null");
-      if (saved && Array.isArray(saved.templates)) return saved;
+      if (saved && Array.isArray(saved.templates)) {
+        // ver1.16 kept the version only in the state, which forgets it at the switch.
+        if (!saved.line && saved.at === undefined) setBase(saved, undefined, state.version);
+        return base || saved;
+      }
     } catch { /* unreadable: carry on without one */ }
     // First run after updating: with nothing unsent, what is here is what was synced.
-    return state.version !== null && !state.dirty ? copy({ templates, deleted: state.deleted }) : null;
+    if (state.version !== null && !state.dirty) setBase({ templates, deleted: state.deleted }, undefined, state.version);
+    return base;
   }
 
   function copy(data) {
     return JSON.parse(JSON.stringify({ templates: data.templates, deleted: data.deleted }));
   }
 
-  function setBase(data, line) {
-    base = data && { ...copy(data), line };
+  function setBase(data, line, at) {
+    base = data && { ...copy(data), line, ...(typeof at === "number" ? { at } : {}) };
     if (base) localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(base));
     else localStorage.removeItem(SYNC_BASE_KEY);
   }
@@ -199,10 +205,14 @@ const TemplateSync = (() => {
 
   /** What we last agreed on, unless the shared copy has been started over since: then it
    * would make this device's newer text look unchanged and let older text replace it.
-   * Saved by ver1.16 it has no line, which can only mean the readable storage. */
+   * One from the readable storage (ver1.16 saved no line) still holds after the switch if
+   * it is no newer than what was moved; a newer one was written behind the switch's back. */
   function baseFor(res) {
-    const line = base && (base.line || (res.vault ? null : "sync"));
-    return base && line === (res.line || "sync") ? base : null;
+    const line = res.line || "sync";
+    if (!base || base.line === line) return base;
+    if (base.line && base.line !== "sync") return null;
+    const moved = /^sync(?::(\d+))?$/.exec(line);
+    return moved && (!res.vault || base.at <= Number(moved[1])) ? base : null;
   }
 
   /** Bring everything here up to date, or say why that is not possible. */
@@ -251,9 +261,10 @@ const TemplateSync = (() => {
       source = now.data;
       from = { vault: now.vid, rev: now.rev, token: client.token };
     } catch (e) {
-      // Only a 鍵 that no longer opens anything leaves this device's copy as the source;
-      // any other trouble (offline, say) must not end in throwing newer data away.
-      const lost = await pull().then(() => false, (x) => x.status === 401 || x.code === "need_key");
+      // Only a 鍵 that no longer opens anything, or damaged storage, leaves this device's
+      // copy as the source; any other trouble (offline, say) must not end in throwing
+      // newer data away.
+      const lost = await pull().then(() => false, (x) => x.status === 401 || ["need_key", "incomplete", "cannot_decrypt"].includes(x.code));
       if (!lost || state.mode !== "vault") throw e;
       // A device that never had the data must not replace it with nothing.
       if (templates.length === 0) throw Object.assign(new Error("no_data"), { code: "no_data" });
@@ -298,8 +309,8 @@ const TemplateSync = (() => {
   function describeError(e) {
     if (e.code === "need_key") return "この端末に鍵がありません。下の「鍵」に入れてください";
     if (e.code === "old_server") return "サーバーが古い版になっています。この端末の内容はそのまま残しています";
-    if (e.code === "incomplete") return "保存された内容の一部が欠けています。この端末の内容はそのまま残しています";
-    if (e.code === "cannot_decrypt") return "保存された内容を開けませんでした。何も書き換えていません";
+    if (e.code === "incomplete") return "保存された内容の一部が欠けています。この端末の内容はそのまま残しています。「鍵を作り直す」で、この端末の枠から作り直せます";
+    if (e.code === "cannot_decrypt") return "保存された内容を開けませんでした。何も書き換えていません。「鍵を作り直す」で、この端末の枠から作り直せます";
     if (state.mode === "vault" && e.status === 401) return "鍵が違うか、新しい鍵に変わっています。いまの鍵を入れてください";
     if (e.status === 401) return "合言葉が違います";
     if (e.status === 503) return "同期の保存先がまだ準備されていません";
@@ -347,7 +358,7 @@ const TemplateSync = (() => {
         state.deleted = { ...merged.deleted };
         // Everything the server had is now in here too. Written after the templates, so
         // a crash in between leaves an older base, never one ahead of the data.
-        if (res.data) setBase(remote, res.line);
+        if (res.data) setBase(remote, res.line, remoteVersion);
         if (changed) state.dirty = true;
 
         let newVersion = remoteVersion;
@@ -357,7 +368,7 @@ const TemplateSync = (() => {
           // Someone else wrote in between: start over from their version.
           if (put.status === 409) continue;
           newVersion = put.version;
-          setBase(sent, res.line);
+          setBase(sent, res.line, newVersion);
         }
         state.version = newVersion;
         if (saveSeq === seqAtStart) state.dirty = false;

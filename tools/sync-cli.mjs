@@ -267,9 +267,11 @@ async function rollback() {
   const r = await encrypted();
   const headers = { "X-Vault-Token": r.client.token };
   const old = await api("GET", undefined, headers);
-  // Empty since the switch, unless an older server was put back for a while (or an earlier
-  // rollback stopped half way): then take along what was written there.
-  const data = { schema: 1, ...(old.data ? SyncMerge.merge(null, r.data, old.data) : r.data) };
+  // Empty since the switch, unless an earlier rollback stopped half way (still marked as
+  // ours: nothing new in it) or an older server was put back for a while. Apps and tools
+  // drop the mark when they write, so without it there is something to take along.
+  const theirs = old.data && !old.data.rollback;
+  const data = { schema: 1, ...(theirs ? SyncMerge.merge(null, old.data, r.data) : r.data), rollback: true };
   const put = await api("PUT", { baseVersion: old.version || 0, data, merge: 2 }, headers);
   if (put.status !== 200) fail("書き戻せませんでした。保存場所は切り替わったままです。もう一度実行してください");
   const back = await api("GET", undefined, headers);

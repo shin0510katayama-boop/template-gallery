@@ -39,7 +39,7 @@ const TWINS = {
     let line = A[7];
     if (A[3] === "vault") line = call("HGET", K[5], "line") || line;
     if (A[3] === "sync" && call("EXISTS", K[3]) === 1) {
-      line = call("HGET", K[3], "line") || "sync";
+      line = call("HGET", K[3], "line") || `sync:${A[4]}`;
       call("RENAME", K[3], K[4]);
       call("HSET", K[3], "v", Number(A[4]) + 1);
     }

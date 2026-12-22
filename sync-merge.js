@@ -75,13 +75,14 @@
     return isBlank(t, win) && !isBlank(t, lose) ? lose : win;
   }
 
-  /** Without an ancestor: the later save, plus what only the other one has filled in. */
+  /** Without an ancestor: the later text, plus what only the other one has filled in. The
+   * name and the 転記済み mark carry no date of their own, so the shared copy's stand. */
   function combine(t, remote, local) {
     const win = laterEntry(t, remote, local);
     const lose = win === remote ? local : remote;
     const values = { ...win.values };
     for (const id of Object.keys(lose.values || {})) if (valueOf(t, win, id) === "") values[id] = valueOf(t, lose, id);
-    return { ...win, values };
+    return { ...remote, values, selections: win.selections };
   }
   /** 転記済み is recorded against savedAt, so changed text must never keep the old one,
    * even when a device's clock was ahead. */
