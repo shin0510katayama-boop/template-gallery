@@ -549,7 +549,7 @@ select option { background: var(--surface); color: var(--heading); }
 }
 
 .saved-inputs-row button:is(.btn-delete-selected, .btn-delete-saved) { color: var(--danger); }
-.btn-delete-selected:disabled { opacity: .4; cursor: default; }
+.btn-delete-selected:disabled, .key-actions .btn:disabled { opacity: .4; cursor: default; }
 
 .saved-selection-bar {
   gap: 6px;

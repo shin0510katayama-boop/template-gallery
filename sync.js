@@ -22,15 +22,16 @@ const VAULT_KEY_KEY = "templateCopier.vault.key.v1";
 
 const TemplateSync = (() => {
   /** `mode` is where the shared copy lives: "sync" (/api/sync) or "vault" (encrypted).
-   * @type {{secret:string,mode:string,version:number|string|null,deleted:Object<string,number>,dirty:boolean,lastSyncedAt:number|null,lastError:string|null}} */
+   * @type {{secret:string,mode:string,version:number|string|null,deleted:Object<string,number>,dirty:boolean,lastSyncedAt:number|null,lastError:string|null,lost?:boolean}} */
   let state = loadState();
   /** id -> JSON of the template as last written, to spot which ones changed. */
   let snapshot = new Map();
   /** template id -> ids of its 一時保存 as last written, to spot which ones were deleted. */
   let entryIds = new Map();
   /** `line` says which run of data it belongs to (see api/vault.js), `at` the version of
-   * the readable storage it came from, if it did.
-   * @type {{templates:Object[],deleted:Object<string,number>,line?:string,at?:number}|null} */
+   * the readable storage it came from, if it did, `sent` the digest of a write whose reply
+   * has not arrived.
+   * @type {{templates:Object[],deleted:Object<string,number>,line?:string,at?:number,sent?:string}|null} */
   let base = null;
   let syncing = false;
   let again = false;
@@ -89,6 +90,11 @@ const TemplateSync = (() => {
     base = data && { ...copy(data), line, ...(typeof at === "number" ? { at } : {}) };
     if (base) localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(base));
     else localStorage.removeItem(SYNC_BASE_KEY);
+  }
+
+  async function digest(data) {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(SyncMerge.stable(copy(data))));
+    return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   /** Called from saveTemplates() before it writes: stamp what changed, remember what went. */
@@ -215,6 +221,16 @@ const TemplateSync = (() => {
     return moved && (!res.vault || base.at <= Number(moved[1])) ? base : null;
   }
 
+  /** The 鍵 here no longer opens anything, or the storage is damaged. */
+  function isLost(e) {
+    return state.mode === "vault" && (e.status === 401 || ["need_key", "incomplete", "cannot_decrypt"].includes(e.code));
+  }
+
+  /** Input here has yet to reach the shared copy, so this is no time to move it. */
+  function unsent() {
+    return state.dirty || (typeof autoSavePendingId !== "undefined" && !!autoSavePendingId);
+  }
+
   /** Bring everything here up to date, or say why that is not possible. */
   async function settle() {
     for (let i = 0; i < 20; i++) {
@@ -250,8 +266,9 @@ const TemplateSync = (() => {
     return done.frames;
   }
 
-  /** Start over under a new 鍵 with what this device has; the old one stops working. */
-  async function replaceKey(code) {
+  /** Start over under a new 鍵; the old one stops working. `onReset` is told when only this
+   * device's own copy could be used, which may lack what others did since. */
+  async function replaceKey(code, onReset) {
     let source = { templates, deleted: state.deleted };
     let from = { reset: true };
     try {
@@ -264,8 +281,7 @@ const TemplateSync = (() => {
       // Only a 鍵 that no longer opens anything, or damaged storage, leaves this device's
       // copy as the source; any other trouble (offline, say) must not end in throwing
       // newer data away.
-      const lost = await pull().then(() => false, (x) => x.status === 401 || ["need_key", "incomplete", "cannot_decrypt"].includes(x.code));
-      if (!lost || state.mode !== "vault") throw e;
+      if (!await pull().then(() => false, isLost)) throw e;
       // A device that never had the data must not replace it with nothing.
       if (templates.length === 0) throw Object.assign(new Error("no_data"), { code: "no_data" });
     }
@@ -273,6 +289,7 @@ const TemplateSync = (() => {
     const done = await client.moveIn({ secret: state.secret, source, from });
     await setKey(code);
     await sync();
+    if (from.reset && onReset) onReset();
     return done.frames;
   }
 
@@ -323,6 +340,7 @@ const TemplateSync = (() => {
     if (syncing) { again = true; return; }
     if (busy()) { retryLater(); return; }
     syncing = true;
+    let lost = false;
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         const seqAtStart = saveSeq;
@@ -336,6 +354,9 @@ const TemplateSync = (() => {
         }
 
         const remote = res.data ? normalize(res.data) : { templates: [], deleted: {} };
+        // The last write did arrive, only its reply was lost: compare against that write,
+        // or text put back to what it was before it would look unchanged.
+        if (base && base.sent && res.data && base.sent === await digest(remote)) setBase(remote, res.line, remoteVersion);
         if (saveSeq !== seqAtStart || busy()) { again = true; break; }
         let merged = SyncMerge.merge(baseFor(res), { templates, deleted: state.deleted }, remote);
         // The server cannot tell which entries are 30 days past, so the devices do it.
@@ -364,6 +385,10 @@ const TemplateSync = (() => {
         let newVersion = remoteVersion;
         if (changed) {
           const sent = copy(merged);
+          if (base) {
+            base.sent = await digest(sent);
+            localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(base));
+          }
           const put = await push(res, sent);
           // Someone else wrote in between: start over from their version.
           if (put.status === 409) continue;
@@ -379,8 +404,10 @@ const TemplateSync = (() => {
       }
     } catch (e) {
       state.lastError = describeError(e);
+      lost = isLost(e);
     } finally {
       syncing = false;
+      state.lost = lost;
       saveState();
       if (again) { again = false; setTimeout(sync, 500); }
     }
@@ -429,6 +456,9 @@ const TemplateSync = (() => {
     compareWith,
     restore,
     get state() { return state; },
+    get canEncrypt() { return !unsent(); },
+    // With the 鍵 lost nothing can be sent; making a new one is the way out.
+    get canReplaceKey() { return !!state.lost || !unsent(); },
     get syncing() { return syncing; },
     onChange(fn) { listeners.add(fn); },
   };
@@ -507,6 +537,11 @@ const TemplateSync = (() => {
     $("btn-encrypt").hidden = !has || encrypted;
     $("btn-restore").hidden = !has || !encrypted;
     $("btn-key-replace").hidden = !encrypted;
+    $("btn-encrypt").disabled = !TemplateSync.canEncrypt;
+    $("btn-key-replace").disabled = !TemplateSync.canReplaceKey;
+    if (has && !(encrypted ? TemplateSync.canReplaceKey : TemplateSync.canEncrypt)) {
+      $("key-status").textContent += `。未送信の入力があるので、${encrypted ? "鍵の作り直し" : "切り替え"}はまだできません。この画面を閉じ、同期が終わってから開き直してください`;
+    }
   }
 
   const MESSAGES = {
@@ -573,12 +608,15 @@ const TemplateSync = (() => {
     });
   });
   $("btn-encrypt").addEventListener("click", () => {
-    if (!confirm("暗号化した保存場所に切り替えますか?\n\n・鍵を紙などに控えましたか\n・PCにも鍵を入れましたか\n\n元のデータはまだ消しません。")) return;
+    if (!confirm("暗号化した保存場所に切り替えますか?\n\n・鍵を紙などに控えましたか\n・PCにも鍵を入れましたか\n・ほかの端末でもアプリを開き、「同期済み」になりましたか\n\n元のデータはまだ消しません。")) return;
     work("写して確かめています…", async () => `${await TemplateSync.encrypt()}件を確かめて切り替えました`);
   });
   $("btn-key-replace").addEventListener("click", async () => {
     if (!confirm("新しい鍵を作りますか?\n\nいまの鍵は使えなくなり、ほかの端末にも新しい鍵を入れ直します。これまでの日ごとの控えは引き継がれません。\n\nこの端末でいまの鍵が使えないときは、この端末に見えている枠だけで作り直します。鍵が使える端末があれば、そちらで行ってください。")) return;
-    showKey(await FrameVault.newKey(), (code) => work("新しい鍵で写しています…", async () => `${await TemplateSync.replaceKey(code)}件を新しい鍵に移しました`));
+    showKey(await FrameVault.newKey(), (code) => work("新しい鍵で写しています…", async () => {
+      const n = await TemplateSync.replaceKey(code, () => alert("この端末に見えていた枠だけで作り直しました。\n\n次の転記の前に、転記済みの印を確かめてください。ほかの端末やPCで付けた印が外れていると、同じ枠をもう一度転記することになります。"));
+      return `${n}件を新しい鍵に移しました`;
+    }));
   });
 
   let found = [];

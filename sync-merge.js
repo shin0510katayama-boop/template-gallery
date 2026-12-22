@@ -76,13 +76,17 @@
   }
 
   /** Without an ancestor: the later text, plus what only the other one has filled in. The
-   * name and the 転記済み mark carry no date of their own, so the shared copy's stand. */
+   * name carries no date of its own, so the shared copy's stands. A 転記済み mark counts
+   * from either side, but only one made for the very text that is kept. */
   function combine(t, remote, local) {
     const win = laterEntry(t, remote, local);
     const lose = win === remote ? local : remote;
     const values = { ...win.values };
     for (const id of Object.keys(lose.values || {})) if (valueOf(t, win, id) === "") values[id] = valueOf(t, lose, id);
-    return { ...remote, values, selections: win.selections };
+    const out = { ...remote, values, selections: win.selections };
+    const marked = [remote, local].find((e) => e.done && e.done.savedAt === e.savedAt
+      && e.savedAt === win.savedAt && sameContent(t, e, out));
+    return marked ? { ...out, done: marked.done } : out;
   }
   /** 転記済み is recorded against savedAt, so changed text must never keep the old one,
    * even when a device's clock was ahead. */

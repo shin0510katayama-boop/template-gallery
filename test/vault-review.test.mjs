@@ -384,3 +384,100 @@ for (const harm of ["抜けた", "壊れた"]) {
     assert.deepEqual(ph.frames(), { ...TEXTS, [NAMES[1]]: "別の端末の新しい文" });
   });
 }
+
+// ---- 差分確認の指摘 ----
+/** Save `first`; the server takes it but the reply is lost, and nothing gets through after. */
+async function replyLost(w, ph, name, first) {
+  let cut = false;
+  w.fault = (op) => {
+    if (cut) return "before";
+    cut = op === "vault:write" || op === "sync:PUT";
+    return cut ? "after" : null;
+  };
+  ph.type(name, first);
+  await assert.rejects(ph.settle());
+  assert.ok(cut);
+}
+const LONG = "もとの長い文";
+for (const place of ["暗号化", "切り替え前"]) {
+  for (const [label, was, first, second] of [["空にして入れ直す", LONG, "", LONG], ["短くして元に戻す", LONG, "短い", LONG], ["書いて消す", "", "書いた文", ""], ["別の文にする", LONG, "途中", "最後の文"]]) {
+    test(`返事が途切れた直後に${label}と、最後の状態が残る（${place}）`, async (t) => {
+      const saved = [entry("a", NAMES[0], "5", was), entry("b", NAMES[1], "6", "別の枠")];
+      let w, ph;
+      if (place === "暗号化") ({ w, ph } = await switched(t, saved));
+      else { w = await world(t, { saved }); ph = w.phone("now"); }
+      await ph.settle();
+      await replyLost(w, ph, NAMES[0], first);
+      // The page may well have been reloaded before the connection is back.
+      const back = w.phone("now", { ...ph.store });
+      ph.flags.online = false;
+      back.type(NAMES[0], second);
+      w.fault = null;
+      await back.settle();
+      const fresh = w.phone("now", place === "暗号化" ? { "templateCopier.vault.key.v1": ph.store["templateCopier.vault.key.v1"] } : {});
+      await fresh.settle();
+      assert.deepEqual(fresh.frames(), { [NAMES[0]]: second, [NAMES[1]]: "別の枠" });
+      assert.deepEqual(back.frames(), fresh.frames());
+    });
+  }
+}
+test("返事が途切れた間にほかの端末が書いた新しい文は、消えない", async (t) => {
+  const { w, ph, other } = await switched(t);
+  const second = await other();
+  await replyLost(w, ph, NAMES[0], "途中");
+  w.fault = null;
+  second.type(NAMES[0], "ほかの端末の新しい文");
+  second.type(NAMES[1], "ほかの枠の文");
+  await second.settle();
+  await ph.settle();
+  assert.deepEqual(ph.frames(), { ...TEXTS, [NAMES[0]]: "ほかの端末の新しい文", [NAMES[1]]: "ほかの枠の文" });
+});
+for (const typed of [false, true]) {
+  test(`鍵を失った端末から作り直しても、ほかの端末に残る転記済みの印は外れない${typed ? "（文も新しい）" : ""}`, async (t) => {
+    const { w, ph, pc, other } = await switched(t);
+    const lost = withoutKey(await other());
+    if (typed) { ph.type(NAMES[0], "転記した新しい文"); await ph.settle(); }
+    await pc.pull(); pc.remove(NAMES[0]); await pc.push();
+    await ph.settle();
+    const next = await FrameVault.newKey();
+    let told = 0;
+    await w.phone("now", lost).sync.replaceKey(next, () => { told++; });
+    assert.equal(told, 1);
+    await ph.sync.setKey(next);
+    await ph.settle();
+    pc.setKey(next);
+    await pc.pull();
+    assert.deepEqual(pc.view().templates[0].savedInputs.map((s) => s.name), [NAMES[1], NAMES[2]]);
+    // The mark is for that text only: more typing makes it 未転記 again.
+    ph.type(NAMES[0], "書き足した文");
+    await ph.settle(); await pc.pull();
+    assert.equal(pc.view().templates[0].savedInputs.length, 3);
+  });
+}
+test("基準のない突き合わせ：印を付けた後に書き足した文は、未転記のまま", () => {
+  const old = FrameVault.markDone(entry("a", NAMES[0], "5", "転記した文", 1000));
+  const typed = { ...old, values: { f1: "書き足した文", f2: "" }, savedAt: 2000 };
+  for (const [l, r] of [[old, typed], [typed, old]]) {
+    const [e] = SyncMerge.merge(null, { templates: [report([l])] }, { templates: [report([r])] }).templates[0].savedInputs;
+    assert.equal(e.values.f1, "書き足した文");
+    assert.equal(FrameVault.isDone(e), false);
+  }
+});
+test("未送信の入力がある間は、切り替えも鍵の作り直しも押せない。鍵を失った端末は作り直せる", async (t) => {
+  const { w, ph, other } = await switched(t);
+  const lost = w.phone("now", withoutKey(await other()));
+  assert.deepEqual([ph.sync.canEncrypt, ph.sync.canReplaceKey], [true, true]);
+  ph.flags.online = false;
+  ph.type(NAMES[0], "未送信の文");
+  await assert.rejects(ph.settle());
+  assert.deepEqual([ph.sync.canEncrypt, ph.sync.canReplaceKey], [false, false]);
+  ph.flags.online = true;
+  await ph.settle();
+  assert.deepEqual([ph.sync.canEncrypt, ph.sync.canReplaceKey], [true, true]);
+  let told = 0;
+  await ph.sync.replaceKey(await FrameVault.newKey(), () => { told++; });
+  assert.equal(told, 0);
+  lost.type(NAMES[1], "鍵のない端末の文");
+  await assert.rejects(lost.settle(), /鍵がありません/);
+  assert.deepEqual([lost.sync.canEncrypt, lost.sync.canReplaceKey], [false, true]);
+});
