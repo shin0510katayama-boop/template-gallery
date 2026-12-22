@@ -1,0 +1,247 @@
+// 同期の突き合わせ。The one place that decides what survives when two copies meet.
+// Shared by the app (script tag), api/sync.js and tools/sync-cli.mjs.
+//
+// Copies are matched per 一時保存 (savedInput), never per template, and:
+//   - an entry that is merely missing from one side is kept. Only a recorded
+//     deletion (its id in `deleted`, next to the template ids) removes it.
+//   - a deletion loses to text typed since, so input is never thrown away unseen.
+//   - a blank entry never replaces a written one unless it was emptied on purpose.
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.SyncMerge = factory();
+})(typeof globalThis !== "undefined" ? globalThis : this, () => {
+  const TOMBSTONE_TTL = 90 * 24 * 60 * 60 * 1000;
+  const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+  const byId = (list) => new Map((list || []).map((x) => [x.id, x]));
+  const entriesOf = (t) => (t && Array.isArray(t.savedInputs) ? t.savedInputs : []);
+  const mtime = (t) => t._mtime || 0;
+
+  /** JSON with sorted keys, so key order never looks like a change. */
+  function stable(v) {
+    return JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x)
+      ? Object.fromEntries(Object.keys(x).sort().map((n) => [n, x[n]])) : x));
+  }
+
+  // Unset and "at its default" mean the same thing on screen, so they compare equal.
+  function valueOf(t, e, id) {
+    const v = (e.values || {})[id];
+    if (v !== undefined) return v;
+    const f = (t.fields || []).find((x) => x.id === id);
+    return (f && f.default) || "";
+  }
+  function selectionOf(t, e, id) {
+    const v = (e.selections || {})[id];
+    const s = (t.slots || []).find((x) => x.id === id);
+    if (!s) return v;
+    return s.options.some((o) => o.id === v) ? v : s.options[0] && s.options[0].id;
+  }
+
+  /** What was entered (fields and branches), without name, group or date. */
+  function contentKey(t, e) {
+    const values = {};
+    const selections = {};
+    for (const id of new Set([...(t.fields || []).map((f) => f.id), ...Object.keys(e.values || {})])) {
+      const v = valueOf(t, e, id);
+      if (v !== "") values[id] = v;
+    }
+    for (const s of t.slots || []) selections[s.id] = selectionOf(t, e, s.id);
+    return stable({ values, selections });
+  }
+  const sameContent = (t, a, b) => contentKey(t, a) === contentKey(t, b);
+  const isBlank = (t, e) => contentKey(t, e) === contentKey(t, {});
+
+  const metaKey = (e) => {
+    const { values, selections, savedAt, ...meta } = e;
+    if (!(meta.group || "").trim()) delete meta.group;
+    return stable(meta);
+  };
+  const shellKey = (t) => {
+    const { savedInputs, _mtime, ...shell } = t;
+    return stable(shell);
+  };
+  /** Same template, whatever the order of its entries and however unset values are written. */
+  function sameTemplate(a, b) {
+    if (shellKey(a) !== shellKey(b) || entriesOf(a).length !== entriesOf(b).length) return false;
+    const other = byId(entriesOf(b));
+    return entriesOf(a).every((e) => {
+      const o = other.get(e.id);
+      return o && metaKey(e) === metaKey(o) && sameContent(a, e, o);
+    });
+  }
+
+  /** No common ancestor: the later save wins (`b` on a tie), but blank never beats written. */
+  function laterEntry(t, a, b) {
+    const [win, lose] = (a.savedAt || 0) > (b.savedAt || 0) ? [a, b] : [b, a];
+    return isBlank(t, win) && !isBlank(t, lose) ? lose : win;
+  }
+
+  /** Both sides have the entry and we know what it was when they last agreed. */
+  function mergeEntry(t, base, local, remote) {
+    if (sameContent(t, local, remote) && metaKey(local) === metaKey(remote)) return remote;
+    if (!base) return laterEntry(t, remote, local);
+    const localIsLater = (local.savedAt || 0) >= (remote.savedAt || 0);
+    const pick = (get, empty) => {
+      const [b, l, r] = [stable(get(base)), stable(get(local)), stable(get(remote))];
+      if (l === r || l === b) return remote;
+      if (r === b) return local;
+      if (empty !== undefined && get(local) === empty) return remote;
+      if (empty !== undefined && get(remote) === empty) return local;
+      return localIsLater ? local : remote;
+    };
+    const out = {};
+    for (const k of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+      if (k === "values" || k === "selections" || k === "savedAt") continue;
+      const from = pick((e) => e[k]);
+      if (own(from, k)) out[k] = from[k];
+    }
+    const keys = (k) => new Set([...Object.keys(remote[k] || {}), ...Object.keys(local[k] || {})]);
+    out.values = {};
+    for (const id of keys("values")) out.values[id] = valueOf(t, pick((e) => valueOf(t, e, id), ""), id);
+    out.selections = {};
+    for (const id of keys("selections")) {
+      const v = selectionOf(t, pick((e) => selectionOf(t, e, id)), id);
+      if (v !== undefined) out.selections[id] = v;
+    }
+    out.savedAt = Math.max(local.savedAt || 0, remote.savedAt || 0);
+    return out;
+  }
+
+  function normalize(d) {
+    const deleted = d && d.deleted && typeof d.deleted === "object" && !Array.isArray(d.deleted) ? d.deleted : {};
+    return { templates: (d && d.templates) || [], deleted };
+  }
+
+  /** Drop expired records, and records for anything that is present after all. */
+  function cleanDeleted(deleted, templates, now) {
+    const present = new Set(templates.flatMap((t) => entriesOf(t).map((e) => e.id)));
+    return Object.fromEntries(Object.entries(deleted)
+      .filter(([id, ts]) => now - ts < TOMBSTONE_TTL && !present.has(id)));
+  }
+
+  /**
+   * Three-way merge used by the app and the PC tool.
+   * `base` is the data both sides last agreed on, or null when unknown.
+   */
+  function merge(base, local, remote, now = Date.now()) {
+    const baseData = normalize(base);
+    local = normalize(local);
+    remote = normalize(remote);
+    const baseT = byId(baseData.templates);
+    const localT = byId(local.templates);
+    const remoteT = byId(remote.templates);
+    const deleted = { ...remote.deleted };
+    // Deletions made here since the last sync. Older ones the server has already
+    // seen; if it dropped the record since, the entry was brought back on purpose.
+    const fresh = {};
+    for (const [id, ts] of Object.entries(local.deleted)) {
+      if (baseData.deleted[id] === ts && !own(remote.deleted, id)) continue;
+      if (!own(remote.deleted, id)) fresh[id] = ts;
+      deleted[id] = Math.max(deleted[id] || 0, ts);
+    }
+
+    const mergeTemplate = (b, l, r) => {
+      const [bk, lk, rk] = [b && shellKey(b), shellKey(l), shellKey(r)];
+      const localShell = lk !== rk && lk !== bk && (rk === bk || mtime(l) >= mtime(r));
+      const out = { ...(localShell ? l : r) };
+      const be = byId(entriesOf(b));
+      const le = byId(entriesOf(l));
+      const re = byId(entriesOf(r));
+      const typedSince = (e, prev) => !isBlank(out, e) && !!prev && !sameContent(out, e, prev);
+      out.savedInputs = [];
+      for (const e of entriesOf(r)) {
+        const mine = le.get(e.id);
+        const prev = be.get(e.id);
+        if (mine) out.savedInputs.push(mergeEntry(out, prev, mine, e));
+        else if (!own(fresh, e.id) || typedSince(e, prev) || (!prev && (e.savedAt || 0) > fresh[e.id])) out.savedInputs.push(e);
+      }
+      for (const e of entriesOf(l)) {
+        if (re.has(e.id)) continue;
+        const prev = be.get(e.id);
+        const goneAt = remote.deleted[e.id];
+        const keep = goneAt === undefined || (prev
+          ? typedSince(e, prev)
+          : !isBlank(out, e) && (e.savedAt || 0) > goneAt);
+        if (keep) out.savedInputs.push(e);
+      }
+      // Screens older than ver1.16 still go by _mtime, so a new mix has to look newest.
+      if (sameTemplate(out, r)) out._mtime = mtime(r);
+      else out._mtime = Math.max(mtime(l), mtime(r)) + (sameTemplate(out, l) ? 0 : 1);
+      return out;
+    };
+
+    const alive = (t) => !(deleted[t.id] >= mtime(t));
+    const templates = [];
+    for (const t of remote.templates) {
+      const mine = localT.get(t.id);
+      const merged = mine ? mergeTemplate(baseT.get(t.id), mine, t) : t;
+      if (alive(merged)) templates.push(merged);
+    }
+    for (const t of local.templates) if (!remoteT.has(t.id) && alive(t)) templates.push(t);
+    return { templates, deleted: cleanDeleted(deleted, templates, now) };
+  }
+
+  /**
+   * Server side, for writers older than ver1.16. They send whole templates and never
+   * say which entries they deleted, so nothing they leave out is removed.
+   * `trash` maps a deleted entry id to digest(contentKey) of what was deleted.
+   * `same` is false when the result is not what the writer sent.
+   */
+  function mergeLegacy(stored, incoming, trash, digest, now = Date.now()) {
+    stored = normalize(stored);
+    incoming = normalize(incoming);
+    const storedEntryIds = new Set(stored.templates.flatMap((t) => entriesOf(t).map((e) => e.id)));
+    const deleted = { ...stored.deleted };
+    for (const [id, ts] of Object.entries(incoming.deleted)) {
+      // Old writers only pass entry records along; they never make one.
+      if (!storedEntryIds.has(id)) deleted[id] = Math.max(deleted[id] || 0, ts);
+    }
+    // An old screen re-saves an entry just by opening it, so a later date alone does
+    // not bring a deleted entry back: its text must differ from what was deleted.
+    const comesBack = (t, e) => !own(stored.deleted, e.id) || (!isBlank(t, e)
+      && (e.savedAt || 0) > stored.deleted[e.id]
+      && own(trash, e.id) && trash[e.id] !== digest(contentKey(t, e)));
+
+    const incomingT = byId(incoming.templates);
+    const storedT = byId(stored.templates);
+    const alive = (t) => !(deleted[t.id] >= mtime(t));
+    const templates = [];
+    let same = true;
+    const add = (t, sent) => {
+      if (!alive(t)) { if (sent) same = false; return; }
+      if (!sent || !sameTemplate(t, sent)) {
+        same = false;
+        t = { ...t, _mtime: Math.max(mtime(t), sent ? mtime(sent) : 0) + 1 };
+      }
+      templates.push(t);
+    };
+    for (const old of stored.templates) {
+      const sent = incomingT.get(old.id);
+      if (!sent) { add(old, null); continue; }
+      const out = { ...(mtime(old) > mtime(sent) ? old : sent) };
+      out._mtime = Math.max(mtime(old), mtime(sent));
+      const se = byId(entriesOf(sent));
+      const oe = byId(entriesOf(old));
+      out.savedInputs = entriesOf(old).map((e) => (se.has(e.id) ? laterEntry(out, e, se.get(e.id)) : e))
+        .concat(entriesOf(sent).filter((e) => !oe.has(e.id) && comesBack(out, e)));
+      add(out, sent);
+    }
+    for (const t of incoming.templates) {
+      if (storedT.has(t.id)) continue;
+      add({ ...t, savedInputs: entriesOf(t).filter((e) => comesBack(t, e)) }, t);
+    }
+    // A template the writer deleted is gone from both, which is what it asked for.
+    return { data: { schema: 1, templates, deleted: cleanDeleted(deleted, templates, now) }, same };
+  }
+
+  /** Digests of the entries this write deletes, kept while their deletion record is. */
+  function nextTrash(stored, next, trash, digest) {
+    const out = {};
+    for (const [id, v] of Object.entries(trash || {})) if (own(next.deleted, id)) out[id] = v;
+    for (const t of normalize(stored).templates) {
+      for (const e of entriesOf(t)) if (own(next.deleted, e.id)) out[e.id] = digest(contentKey(t, e));
+    }
+    return out;
+  }
+
+  return { TOMBSTONE_TTL, merge, mergeLegacy, nextTrash, sameContent, sameTemplate, contentKey, stable, normalize };
+});

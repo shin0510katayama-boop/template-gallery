@@ -7,7 +7,8 @@
 // Typical use: pull -> edit templates.json (by hand or with add-saved-inputs.mjs) -> push.
 // push stamps the templates you changed (_mtime = now) and records deletions, the
 // same way the app does, then merges with whatever the phone wrote meanwhile
-// (per template, newer wins), so nothing has to be done by hand.
+// (per 一時保存, see ../sync-merge.js), so nothing has to be done by hand. Removing an
+// entry from templates.json deletes it, unless someone wrote in it since the pull.
 //
 // D defaults to %USERPROFILE%\.template-sync\work. The 合言葉 is read from
 // TEMPLATE_SYNC_SECRET or %USERPROFILE%\.template-sync\secret.txt; the server from
@@ -16,10 +17,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
+import SyncMerge from "../sync-merge.js";
 
 const HOME_DIR = path.join(os.homedir(), ".template-sync");
 const URL_ = process.env.TEMPLATE_SYNC_URL || "https://template-gallery-tan.vercel.app/api/sync";
-const TOMBSTONE_TTL = 90 * 24 * 60 * 60 * 1000;
 
 const [cmd, ...args] = process.argv.slice(2);
 const di = args.indexOf("--dir");
@@ -54,20 +56,6 @@ const strip = (t) => JSON.stringify(t, (k, v) => (k === "_mtime" ? undefined : v
 const write = (f, obj) => fs.writeFileSync(f, JSON.stringify(obj, null, 2) + "\n");
 const normalize = (d) => ({ schema: 1, templates: d?.templates || [], deleted: d?.deleted || {} });
 
-function merge(local, remote) {
-  const now = Date.now();
-  const deleted = {};
-  for (const src of [local.deleted, remote.deleted]) {
-    for (const [id, ts] of Object.entries(src)) if (now - ts < TOMBSTONE_TTL) deleted[id] = Math.max(deleted[id] || 0, ts);
-  }
-  const remoteById = new Map(remote.templates.map((t) => [t.id, t]));
-  const localIds = new Set(local.templates.map((t) => t.id));
-  const pick = (a, b) => (!b ? a : !a ? b : (b._mtime || 0) > (a._mtime || 0) ? b : a);
-  const out = local.templates.map((t) => pick(t, remoteById.get(t.id)));
-  for (const t of remote.templates) if (!localIds.has(t.id)) out.push(t);
-  return { schema: 1, templates: out.filter((t) => !(deleted[t.id] >= (t._mtime || 0))), deleted };
-}
-
 async function pull() {
   const res = await api("GET");
   const data = normalize(res.data || empty());
@@ -75,6 +63,27 @@ async function pull() {
   write(FILE, data);
   write(BASE, { version: res.version || 0, data });
   console.log(`pulled version ${res.version || 0}: ${data.templates.length} templates -> ${FILE}`);
+}
+
+/** Per-entry bookkeeping for the hand edits: ids, dates of rewritten text, deletions. */
+function stampEntries(base, local, now) {
+  const used = new Set();
+  for (const t of local.templates) {
+    const prev = new Map((base.templates.find((x) => x.id === t.id)?.savedInputs || []).map((s) => [s.id, s]));
+    t.savedInputs = t.savedInputs || [];
+    for (const s of t.savedInputs) {
+      if (!s.id || used.has(s.id)) s.id = crypto.randomUUID();
+      used.add(s.id);
+      const old = prev.get(s.id);
+      const rewritten = old && s.savedAt === old.savedAt && !SyncMerge.sameContent(t, old, s);
+      if (rewritten || (!old && local.deleted[s.id])) s.savedAt = now;
+    }
+  }
+  for (const t of base.templates) {
+    if (!local.templates.some((x) => x.id === t.id)) continue;
+    for (const s of t.savedInputs || []) if (!used.has(s.id)) local.deleted[s.id] = now;
+  }
+  for (const id of used) delete local.deleted[id];
 }
 
 async function push() {
@@ -91,6 +100,7 @@ async function push() {
     if (!prev || strip(prev) !== strip(t)) { t._mtime = now; changed.push(t.title); }
     delete local.deleted[t.id];
   }
+  stampEntries(base.data, local, now);
   const ids = new Set(local.templates.map((t) => t.id));
   const removed = [];
   for (const t of base.data.templates) if (!ids.has(t.id)) { local.deleted[t.id] = now; removed.push(t.title); }
@@ -99,7 +109,7 @@ async function push() {
   let version = base.version;
   let data = local;
   for (let attempt = 0; attempt < 5; attempt++) {
-    const put = await api("PUT", { baseVersion: version, data });
+    const put = await api("PUT", { baseVersion: version, data, merge: 2 });
     if (put.status !== 409) {
       write(FILE, data);
       write(BASE, { version: put.version, data });
@@ -109,7 +119,7 @@ async function push() {
     // The phone wrote in between: merge with its copy and try again.
     const res = await api("GET");
     version = res.version || 0;
-    data = merge(local, normalize(res.data || empty()));
+    data = { schema: 1, ...SyncMerge.merge(base.data, local, normalize(res.data || empty())) };
   }
   fail("書き込みが混み合っています。少し待ってからやり直してください");
 }

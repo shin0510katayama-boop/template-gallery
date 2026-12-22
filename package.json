@@ -1,8 +1,9 @@
 {
   "name": "template-gallery",
-  "version": "1.15.1",
+  "version": "1.16.0",
   "private": true,
   "scripts": {
-    "build": "node build-version.js"
+    "build": "node build-version.js",
+    "test": "node --test test/*.test.mjs"
   }
 }
