@@ -28,7 +28,8 @@ const TemplateSync = (() => {
   let snapshot = new Map();
   /** template id -> ids of its 一時保存 as last written, to spot which ones were deleted. */
   let entryIds = new Map();
-  /** @type {{templates:Object[],deleted:Object<string,number>}|null} */
+  /** `line` says which run of data it belongs to (see api/vault.js).
+   * @type {{templates:Object[],deleted:Object<string,number>,line?:string}|null} */
   let base = null;
   let syncing = false;
   let again = false;
@@ -78,8 +79,8 @@ const TemplateSync = (() => {
     return JSON.parse(JSON.stringify({ templates: data.templates, deleted: data.deleted }));
   }
 
-  function setBase(data) {
-    base = data && copy(data);
+  function setBase(data, line) {
+    base = data && { ...copy(data), line };
     if (base) localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(base));
     else localStorage.removeItem(SYNC_BASE_KEY);
   }
@@ -181,7 +182,9 @@ const TemplateSync = (() => {
         return { ...res, version: `${res.vid}:${res.rev}`, vault: res };
       } catch (e) {
         if (state.mode !== "vault" && e.status === 423) setMode("vault");
-        else if (state.mode === "vault" && e.status === 404) setMode("sync");
+        // Only our own server saying so counts. Any other 404 is a server without /api/vault.
+        else if (state.mode === "vault" && e.code === "not_active") setMode("sync");
+        else if (state.mode === "vault" && e.status === 404) throw Object.assign(new Error("old_server"), { code: "old_server" });
         else throw e;
       }
     }
@@ -192,6 +195,14 @@ const TemplateSync = (() => {
     if (!res.vault) return api("PUT", { baseVersion: res.version || 0, data: toPayload(data), merge: 2 });
     const put = await (await openVault()).write(res.vault, data);
     return { status: put.status, version: `${res.vid}:${put.rev}` };
+  }
+
+  /** What we last agreed on, unless the shared copy has been started over since: then it
+   * would make this device's newer text look unchanged and let older text replace it.
+   * Saved by ver1.16 it has no line, which can only mean the readable storage. */
+  function baseFor(res) {
+    const line = base && (base.line || (res.vault ? null : "sync"));
+    return base && line === (res.line || "sync") ? base : null;
   }
 
   /** Bring everything here up to date, or say why that is not possible. */
@@ -286,6 +297,8 @@ const TemplateSync = (() => {
 
   function describeError(e) {
     if (e.code === "need_key") return "この端末に鍵がありません。下の「鍵」に入れてください";
+    if (e.code === "old_server") return "サーバーが古い版になっています。この端末の内容はそのまま残しています";
+    if (e.code === "incomplete") return "保存された内容の一部が欠けています。この端末の内容はそのまま残しています";
     if (e.code === "cannot_decrypt") return "保存された内容を開けませんでした。何も書き換えていません";
     if (state.mode === "vault" && e.status === 401) return "鍵が違うか、新しい鍵に変わっています。いまの鍵を入れてください";
     if (e.status === 401) return "合言葉が違います";
@@ -313,7 +326,7 @@ const TemplateSync = (() => {
 
         const remote = res.data ? normalize(res.data) : { templates: [], deleted: {} };
         if (saveSeq !== seqAtStart || busy()) { again = true; break; }
-        let merged = SyncMerge.merge(base, { templates, deleted: state.deleted }, remote);
+        let merged = SyncMerge.merge(baseFor(res), { templates, deleted: state.deleted }, remote);
         // The server cannot tell which entries are 30 days past, so the devices do it.
         if (res.vault) merged = FrameVault.expire(merged, res.today);
         merged = copy(merged);
@@ -334,7 +347,7 @@ const TemplateSync = (() => {
         state.deleted = { ...merged.deleted };
         // Everything the server had is now in here too. Written after the templates, so
         // a crash in between leaves an older base, never one ahead of the data.
-        if (res.data) setBase(remote);
+        if (res.data) setBase(remote, res.line);
         if (changed) state.dirty = true;
 
         let newVersion = remoteVersion;
@@ -344,7 +357,7 @@ const TemplateSync = (() => {
           // Someone else wrote in between: start over from their version.
           if (put.status === 409) continue;
           newVersion = put.version;
-          setBase(sent);
+          setBase(sent, res.line);
         }
         state.version = newVersion;
         if (saveSeq === seqAtStart) state.dirty = false;

@@ -67,9 +67,18 @@
     return new Date(now + 9 * 3600e3).toISOString().slice(0, 10);
   }
   const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
-  const isPast = (e, day = today()) => !!e.date && e.date < day;
+  /** 授業日, or null when there is none or it is not a real YYYY-MM-DD. */
+  function dateOf(e) {
+    const d = e.date;
+    if (typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    const at = Date.parse(`${d}T00:00:00Z`);
+    return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === d ? d : null;
+  }
+  const isPast = (e, day = today()) => { const d = dateOf(e); return d !== null && d < day; };
   // 転記済み. Writing in the entry afterwards moves savedAt, which takes the mark off.
   const isDone = (e) => !!e.done && e.done.savedAt === e.savedAt;
+  /** Belongs under 過去: the lesson is over, or it is already in Comiru. */
+  const inPast = (e) => isPast(e) || isDone(e);
   const markDone = (e, now = Date.now()) => ({ ...e, done: { at: now, savedAt: e.savedAt } });
 
   /** Drop what is 30 days past: transcribed or never written in. Anything else stays. */
@@ -78,7 +87,7 @@
     const deleted = { ...data.deleted };
     const templates = data.templates.map((t) => {
       const kept = t.savedInputs.filter((e) => {
-        const from = e.date || (isDone(e) ? today(e.done.at) : null);
+        const from = dateOf(e) || (isDone(e) ? today(e.done.at) : null);
         const old = !!from && from < limit;
         if (!old || !(isDone(e) || SyncMerge.isBlank(t, e))) return true;
         deleted[e.id] = now;
@@ -104,6 +113,12 @@
   function join(texts) {
     const parts = texts.map((x) => JSON.parse(x));
     const meta = parts.find((p) => p.k === "m") || { deleted: {}, order: [] };
+    // Everything listed must be there: a gap means the store lost something.
+    const shells = new Set(parts.filter((p) => p.k === "t").map((p) => p.shell.id));
+    const held = new Set(parts.filter((p) => p.k === "e").map((p) => `${p.t}:${p.e.id}`));
+    const whole = meta.k || !parts.length;
+    if (!whole || !meta.order.every((id) => shells.has(id))
+      || !parts.every((p) => p.k !== "t" || p.order.every((id) => held.has(`${p.shell.id}:${id}`)))) throw fail("incomplete");
     const inOrder = (order, list, id) => {
       const at = new Map(order.map((x, i) => [x, i]));
       const pos = (x) => (at.has(id(x)) ? at.get(id(x)) : Infinity);
@@ -196,7 +211,7 @@
       const q = new URLSearchParams({ ...(vid ? { vid } : {}), ...(day ? { day } : {}) }).toString();
       const res = await call("GET", q ? `?${q}` : "");
       const entries = await Promise.all(Object.entries(res.items).map(async ([id, blob]) => [id, await unseal(res.vid, id, blob)]));
-      return { vid: res.vid, rev: res.rev, today: res.today, days: res.days, items: new Map(entries), data: join(entries.map(([, x]) => x)) };
+      return { vid: res.vid, rev: res.rev, line: res.line, today: res.today, days: res.days, items: new Map(entries), data: join(entries.map(([, x]) => x)) };
     }
 
     /** Store `data` over what `prev` (from read) held; only changed items are sent. */
@@ -273,7 +288,7 @@
   }
 
   return {
-    KEEP_DAYS, newKey, parseKey, connect, today, addDays, isPast, isDone, markDone, expire,
+    KEEP_DAYS, newKey, parseKey, connect, today, addDays, dateOf, isPast, isDone, inPast, markDone, expire,
     split, join, withIds, countFrames, compare, restore,
   };
 });

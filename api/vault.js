@@ -11,6 +11,10 @@
 // kept. The 合言葉 (SYNC_SECRET) alone can start a new vault but cannot open one.
 // Nothing here logs, and errors never repeat what was sent.
 //
+// `line` names an unbroken run of data. It survives every switch that carries everything
+// along, and changes when a vault is started from one device's copy (reset); devices use
+// it to tell whether what they last agreed on still means anything.
+//
 // Redis: template:vault = id of the active vault; template:vault:<vid>:meta / :items /
 // :day:<YYYY-MM-DD>. A daily copy is the state before that day's successor first wrote;
 // copies expire after 30 days, and a vault that was never switched to after one.
@@ -18,6 +22,9 @@ const crypto = require("crypto");
 
 const POINTER = "template:vault";
 const SYNC_KEY = "template:sync";
+// Where the switch puts the old readable data: out of reach of a server that is rolled
+// back to a version without this file, which would otherwise serve it as current.
+const SYNC_BEFORE_KEY = "template:sync:before";
 const SYNC_HISTORY_KEY = "template:sync:history";
 const DAY = 24 * 60 * 60;
 const KEEP_DAYS = 30;
@@ -26,6 +33,7 @@ const key = (vid, part) => `${POINTER}:${vid}:${part}`;
 const SCRIPTS = {
   write: `-- vault:write
 if redis.call('HGET', KEYS[1], 'rev') ~= ARGV[1] then return 0 end
+if redis.call('HGET', KEYS[1], 'state') == 'active' and redis.call('GET', KEYS[4]) ~= KEYS[5] then return 0 end
 if ARGV[2] ~= '' then
   local all = redis.call('HGETALL', KEYS[2])
   for i = 1, #all, 2 do redis.call('HSET', KEYS[3], all[i], all[i + 1]) end
@@ -37,17 +45,25 @@ for i = 8, 7 + n * 2, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i + 1]) end
 for i = 8 + n * 2, #ARGV do redis.call('HDEL', KEYS[2], ARGV[i]) end
 if ARGV[6] ~= '' then redis.call('EXPIRE', KEYS[2], ARGV[6]) end
 return 1`,
-  // KEYS from 5 on belong to the vault being replaced.
+  // KEYS from 6 on belong to the vault being replaced. The emptied old place keeps
+  // counting its version, so nobody mistakes what is written there later for old news.
   activate: `-- vault:activate
 if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
 if redis.call('HGET', KEYS[2], 'rev') ~= ARGV[3] then return 0 end
 if ARGV[4] == 'sync' and (redis.call('HGET', KEYS[4], 'v') or '0') ~= ARGV[5] then return 0 end
-if ARGV[4] == 'vault' and redis.call('HGET', KEYS[5], 'rev') ~= ARGV[5] then return 0 end
+if ARGV[4] == 'vault' and redis.call('HGET', KEYS[6], 'rev') ~= ARGV[5] then return 0 end
+local line = ARGV[8]
+if ARGV[4] == 'vault' then line = redis.call('HGET', KEYS[6], 'line') or line end
+if ARGV[4] == 'sync' and redis.call('EXISTS', KEYS[4]) == 1 then
+  line = redis.call('HGET', KEYS[4], 'line') or 'sync'
+  redis.call('RENAME', KEYS[4], KEYS[5])
+  redis.call('HSET', KEYS[4], 'v', tonumber(ARGV[5]) + 1)
+end
 redis.call('SET', KEYS[1], ARGV[2])
-redis.call('HSET', KEYS[2], 'state', 'active', 'day', ARGV[6])
+redis.call('HSET', KEYS[2], 'state', 'active', 'day', ARGV[6], 'line', line)
 redis.call('PERSIST', KEYS[2])
 redis.call('PERSIST', KEYS[3])
-for i = 5, #KEYS do
+for i = 6, #KEYS do
   if ARGV[4] == 'vault' then redis.call('DEL', KEYS[i]) else redis.call('EXPIRE', KEYS[i], ARGV[7]) end
 end
 return 1`,
@@ -55,14 +71,16 @@ return 1`,
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 if redis.call('HGET', KEYS[2], 'rev') ~= ARGV[2] then return 0 end
 if (redis.call('HGET', KEYS[4], 'v') or '0') ~= ARGV[3] then return 0 end
+redis.call('HSET', KEYS[4], 'line', redis.call('HGET', KEYS[2], 'line') or 'sync')
 redis.call('DEL', KEYS[1])
 redis.call('EXPIRE', KEYS[2], ARGV[4])
 redis.call('EXPIRE', KEYS[3], ARGV[4])
 return 1`,
   finish: `-- vault:finish
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-redis.call('DEL', KEYS[2])
-redis.call('DEL', KEYS[3])
+local v = redis.call('HGET', KEYS[2], 'v')
+for i = 2, #KEYS do redis.call('DEL', KEYS[i]) end
+if v then redis.call('HSET', KEYS[2], 'v', v) end
 return 1`,
 };
 
@@ -101,13 +119,15 @@ function knowsSecret(req) {
 }
 
 async function load(vid) {
-  const [rev, auth, state, day, days] = await redis("HMGET", key(vid, "meta"), "rev", "auth", "state", "day", "days");
-  return auth ? { vid, rev: Number(rev), auth, state, day, days: days ? JSON.parse(days) : [] } : null;
+  const [rev, auth, state, day, days, line] = await redis("HMGET", key(vid, "meta"), "rev", "auth", "state", "day", "days", "line");
+  return auth ? { vid, rev: Number(rev), auth, state, day, line, days: days ? JSON.parse(days) : {} } : null;
 }
 const opens = (vault, token) => !!vault && !!token && same(sha256(token).toString("hex"), vault.auth);
+/** { day shown: day the copy was made }, for copies made in the last 30 days. They are kept
+ * from when they were made, so the one before a long break is there when it is needed. */
 const liveDays = (vault) => {
   const limit = new Date(Date.parse(`${today()}T00:00:00Z`) - KEEP_DAYS * DAY * 1000).toISOString().slice(0, 10);
-  return vault.days.filter((d) => d >= limit);
+  return Object.fromEntries(Object.entries(vault.days).filter(([, made]) => made > limit));
 };
 
 /** For /api/sync: is the switch made, and does this request hold the key? */
@@ -136,13 +156,13 @@ async function get(req, res) {
   if (!vid) return send(res, 404, { error: "not_active" });
   const vault = isVid(vid) ? await load(vid) : null;
   if (!opens(vault, bearer(req))) return send(res, 401, { error: "wrong_key" });
-  const days = liveDays(vault);
+  const days = Object.keys(liveDays(vault)).sort();
   const day = q.get("day");
   if (day && !days.includes(day)) return send(res, 404, { error: "no_such_day" });
   const flat = await redis("HGETALL", key(vid, day ? `day:${day}` : "items")) || [];
   const items = {};
   for (let i = 0; i < flat.length; i += 2) items[flat[i]] = flat[i + 1];
-  return send(res, 200, { vid, rev: vault.rev, today: today(), days, items });
+  return send(res, 200, { vid, rev: vault.rev, line: vault.line, today: today(), days, items });
 }
 
 const BLOB = /^[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]+={0,2}$/;
@@ -156,7 +176,7 @@ async function post(req, res) {
     if (!knowsSecret(req)) return send(res, 401, { error: "wrong_secret" });
     if (token.length < 40) return send(res, 400, { error: "bad_request" });
     const vid = crypto.randomBytes(16).toString("hex");
-    await redis("HSET", key(vid, "meta"), "rev", 0, "auth", sha256(token).toString("hex"), "state", "preparing", "day", today(), "days", "[]");
+    await redis("HSET", key(vid, "meta"), "rev", 0, "auth", sha256(token).toString("hex"), "state", "preparing", "day", today(), "days", "{}");
     await redis("EXPIRE", key(vid, "meta"), DAY);
     return send(res, 200, { vid });
   }
@@ -173,12 +193,12 @@ async function post(req, res) {
     const good = isRev(body.rev) && Array.isArray(dels) && dels.every((id) => ITEM.test(id))
       && puts.every(([id, blob]) => ITEM.test(id) && typeof blob === "string" && BLOB.test(blob));
     if (!good) return send(res, 400, { error: "bad_request" });
+    // Whether this is still the vault in use is decided inside the script, with the write.
     const active = vault.state === "active";
-    if (active && await redis("GET", POINTER) !== vid) return send(res, 401, { error: "wrong_key" });
     const day = today();
     const copy = active && vault.day < day;
-    const days = copy ? [...liveDays(vault), vault.day] : liveDays(vault);
-    const ok = await run("write", [key(vid, "meta"), key(vid, "items"), key(vid, `day:${vault.day}`)], [
+    const days = { ...liveDays(vault), ...(copy ? { [vault.day]: day } : {}) };
+    const ok = await run("write", [key(vid, "meta"), key(vid, "items"), key(vid, `day:${vault.day}`), POINTER, vid], [
       body.rev, copy ? KEEP_DAYS * DAY : "", body.rev + 1, day, JSON.stringify(days), active ? "" : DAY,
       puts.length, ...puts.flat(), ...dels,
     ]);
@@ -200,14 +220,14 @@ async function post(req, res) {
       if (!opens(old, from.token)) return send(res, 401, { error: "wrong_key" });
     } else if (from.reset === true && current) mode = "reset";
     else return send(res, 400, { error: "bad_request" });
-    const oldKeys = current ? [key(current, "meta"), key(current, "items"), ...(old ? old.days : []).map((d) => key(current, `day:${d}`))] : [];
-    return answer(await run("activate", [POINTER, key(vid, "meta"), key(vid, "items"), SYNC_KEY, ...oldKeys],
-      [current, vid, body.rev, mode, at, today(), KEEP_DAYS * DAY]));
+    const oldKeys = current ? [key(current, "meta"), key(current, "items"), ...Object.keys(old ? old.days : {}).map((d) => key(current, `day:${d}`))] : [];
+    return answer(await run("activate", [POINTER, key(vid, "meta"), key(vid, "items"), SYNC_KEY, SYNC_BEFORE_KEY, ...oldKeys],
+      [current, vid, body.rev, mode, at, today(), KEEP_DAYS * DAY, crypto.randomBytes(8).toString("hex")]));
   }
   if (body.op === "close") {
     return answer(await run("close", [POINTER, key(vid, "meta"), key(vid, "items"), SYNC_KEY], [vid, body.rev, body.sync, KEEP_DAYS * DAY]));
   }
-  if (body.op === "finish") return answer(await run("finish", [POINTER, SYNC_KEY, SYNC_HISTORY_KEY], [vid]));
+  if (body.op === "finish") return answer(await run("finish", [POINTER, SYNC_KEY, SYNC_BEFORE_KEY, SYNC_HISTORY_KEY], [vid]));
   return send(res, 400, { error: "bad_request" });
 }
 

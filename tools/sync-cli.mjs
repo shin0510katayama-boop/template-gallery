@@ -78,8 +78,9 @@ async function vault() {
 async function vaultCall(fn) {
   try { return await fn(); } catch (e) {
     if (e.status === 401) fail(e.code === "wrong_secret" ? "合言葉が違います" : "鍵が違うか、新しい鍵に変わっています");
-    if (e.status === 404) return null;
+    if (e.code === "not_active") return null;
     return fail({
+      incomplete: "保存された内容の一部が欠けています。何も書き換えていません",
       cannot_decrypt: "保存された内容を開けませんでした。何も書き換えていません",
       changed: "途中でほかの端末が書き込みました。元のデータはそのままです。もう一度実行してください",
       verify_failed: "写した内容が一致しなかったので、切り替えませんでした。元のデータはそのままです",
@@ -131,7 +132,7 @@ function keepAsDone(base, local) {
     const mine = t.savedInputs || [];
     for (const s of mine) if (!known.has(s.id) && !s.date) s.date = FrameVault.today();
     const byId = new Map(mine.map((s) => [s.id, s]));
-    const done = (s) => !SyncMerge.isBlank(t, s) && (!s.date || FrameVault.isPast(s));
+    const done = (s) => !SyncMerge.isBlank(t, s) && (!FrameVault.dateOf(s) || FrameVault.isPast(s));
     t.savedInputs = [
       ...before.flatMap((s) => byId.get(s.id) || (done(s) ? FrameVault.markDone(s) : [])),
       ...mine.filter((s) => !known.has(s.id)),
@@ -172,6 +173,9 @@ async function push() {
   if (!fs.existsSync(FILE) || !fs.existsSync(BASE)) fail("先に pull してください");
   const base = JSON.parse(fs.readFileSync(BASE, "utf8"));
   const local = normalize(JSON.parse(fs.readFileSync(FILE, "utf8")));
+  const had = new Set(base.data.templates.flatMap((t) => (t.savedInputs || []).map((s) => s.id)));
+  const odd = local.templates.flatMap((t) => t.savedInputs || []).filter((s) => !had.has(s.id) && s.date !== undefined && !FrameVault.dateOf(s)).length;
+  if (odd) fail(`足した枠のうち${odd}件の授業日 (date) が YYYY-MM-DD の形ではありません。何も書き込んでいません`);
   let remote = await readRemote();
   unview(base.data, local);
   if (remote.encrypted) keepAsDone(base.data, local);
@@ -215,8 +219,10 @@ async function key() {
     try { ({ code } = await FrameVault.parseKey(fs.readFileSync(file, "utf8"))); } catch { fail("鍵ファイルの中身が正しくありません"); }
     fs.mkdirSync(path.dirname(keyFile()), { recursive: true });
     fs.writeFileSync(keyFile(), code + "\n", { mode: 0o600 });
-    if (path.resolve(file) !== path.resolve(keyFile())) fs.rmSync(file);
-    console.log("鍵を取り込み、元のファイルを消しました");
+    // Compared as the disk knows them: Windows takes KEY.TXT and key.txt for one file.
+    const own = fs.realpathSync.native(file) === fs.realpathSync.native(keyFile());
+    if (!own) fs.rmSync(file);
+    console.log(own ? "この鍵はもう取り込んであります" : "鍵を取り込み、元のファイルを消しました");
   } else if (sub === "check") {
     await vault();
     console.log("このPCに正しい形の鍵があります");
@@ -261,14 +267,16 @@ async function rollback() {
   const r = await encrypted();
   const headers = { "X-Vault-Token": r.client.token };
   const old = await api("GET", undefined, headers);
-  const data = { schema: 1, ...r.data };
+  // Empty since the switch, unless an older server was put back for a while (or an earlier
+  // rollback stopped half way): then take along what was written there.
+  const data = { schema: 1, ...(old.data ? SyncMerge.merge(null, r.data, old.data) : r.data) };
   const put = await api("PUT", { baseVersion: old.version || 0, data, merge: 2 }, headers);
   if (put.status !== 200) fail("書き戻せませんでした。保存場所は切り替わったままです。もう一度実行してください");
   const back = await api("GET", undefined, headers);
   if (SyncMerge.stable(back.data) !== SyncMerge.stable(data)) fail("書き戻した内容が一致しません。保存場所は切り替わったままです");
   const done = await vaultCall(() => r.client.close(r.now.vid, r.now.rev, back.version));
   if (!done || done.status !== 200) fail("途中でほかの端末が書き込みました。もう一度実行してください");
-  console.log(`${FrameVault.countFrames(r.data)}件を書き戻し、これまでの保存場所に戻しました`);
+  console.log(`${FrameVault.countFrames(data)}件を書き戻し、これまでの保存場所に戻しました`);
 }
 
 async function finish() {

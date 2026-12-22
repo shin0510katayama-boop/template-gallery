@@ -32,6 +32,10 @@ const FILES = {
   },
 };
 
+const V116 = "test/legacy/1.16.0";
+FILES["1.16"] = { api: `${V116}/api/sync.js`, sync: `${V116}/sync.js`, app: `${V116}/app-saved-inputs.js`, cli: `${V116}/tools/sync-cli.mjs`, libs: [`${V116}/sync-merge.js`] };
+FILES.now.libs = ["sync-merge.js", "frame-vault.js"];
+
 export const TEMPLATE = "T";
 export const entry = (id, name, group, text = "", savedAt = Date.now() - 7200e3) => ({
   id, name, group, values: { f1: text, f2: "" }, selections: { s1: "a" }, savedAt,
@@ -54,7 +58,7 @@ function listen(handler) {
 export async function world(t, { server = "now", saved = [], deleted = {} } = {}) {
   const store = fakeRedis();
   store.call("HSET", "template:sync", "v", "1", "d", JSON.stringify({ schema: 1, templates: [report(saved)], deleted }));
-  const hash = store.db.get("template:sync");
+  const hash = () => store.db.get("template:sync") || {};
   const redis = await listen(async (req, res) => {
     let body = "";
     for await (const c of req) body += c;
@@ -65,12 +69,13 @@ export async function world(t, { server = "now", saved = [], deleted = {} } = {}
   process.env.KV_REST_API_TOKEN = "x";
   let handler = require(path.join(ROOT, FILES[server].api));
   const vaultHandler = require(path.join(ROOT, "api/vault.js"));
-  const w = { fault: null, seen: [] };
+  const w = { fault: null, seen: [], serverVersion: "now" };
   const api = await listen(async (req, res) => {
     let body = "";
     for await (const c of req) body += c;
     req.body = body || undefined;
     const isVault = req.url.startsWith("/api/vault");
+    if (isVault && w.serverVersion !== "now") { res.statusCode = 404; return res.end("The page could not be found"); }
     const op = `${isVault ? "vault" : "sync"}:${isVault && body ? JSON.parse(body).op : req.method}`;
     if (isVault) w.seen.push(req.url + JSON.stringify(req.headers) + body);
     const cut = w.fault && w.fault(op);
@@ -81,15 +86,15 @@ export async function world(t, { server = "now", saved = [], deleted = {} } = {}
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sync-test-"));
   t.after(() => { shift = 0; api.close(); redis.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
-  const data = () => JSON.parse(hash.d);
+  const data = () => JSON.parse(hash().d);
   return Object.assign(w, {
     data,
     store,
     vaultUrl: `${api.url}/api/vault`,
     laterDays(n) { shift += n * 86400e3; },
-    version: () => Number(hash.v),
-    redis: hash,
-    useServer: (v) => { handler = require(path.join(ROOT, FILES[v].api)); },
+    version: () => Number(hash().v),
+    get redis() { return hash(); },
+    useServer: (v) => { w.serverVersion = v; handler = require(path.join(ROOT, FILES[v].api)); },
     /** { name: text } of what the server holds. */
     frames: () => Object.fromEntries((data().templates[0]?.savedInputs || []).map((s) => [s.name, s.values.f1])),
     phone: (version, store) => phone(api.url, version, store),
@@ -119,7 +124,7 @@ function phone(url, version, store = {}) {
   const from = app.indexOf("function selectedOptionId");
   const to = app.indexOf("// ---- 一時保存の選択モード");
   vm.runInContext("Date.now = now;", c);
-  if (version === "now") for (const f of ["sync-merge.js", "frame-vault.js"]) vm.runInContext(read(f), c);
+  for (const f of FILES[version].libs || []) vm.runInContext(read(f), c);
   vm.runInContext(`
     const STORAGE_KEY = "templateCopier.templates.v1";
     let templates = ${JSON.stringify(templatesOnLoad)};

@@ -73,7 +73,7 @@
   - 取得: `node <REPO>/tools/sync-cli.mjs pull --dir <WORK_DIR>`
   - 反映: `node <REPO>/tools/sync-cli.mjs push --dir <WORK_DIR>`
   - 本文展開: `<WORK_DIR>` に移動してから `node <REPO>/tools/render-saved-inputs.mjs 指導報告書 [--group <講>]`（カレントの `templates.json` を読む）
-  - 枠追加ヘルパー: `<WORK_DIR>` に移動してから `node <REPO>/tools/add-saved-inputs.mjs 指導報告書 --group <講> "<姓または氏名>"`（同じくカレントの `templates.json` を読む。同名がある場合は追加せず、グループが空ならそのグループを付ける）
+  - 枠追加ヘルパー: `<WORK_DIR>` に移動してから `node <REPO>/tools/add-saved-inputs.mjs 指導報告書 --group <講> "<姓または氏名>"`（同じくカレントの `templates.json` を読む。同名がある場合は追加せず、グループが空ならそのグループを付ける。ver1.17.0以降、前日以前の授業日が付いた枠と転記済みの枠は「同名」に数えず、当日の枠を新しく足す）
   - `--dir` を省略したときの既定作業ディレクトリは `~/.template-sync/work`。現行の定期運用では `<WORK_DIR>` を明示する。
   - 暗号化した保存場所に切り替えた後も、コマンドと使い方は同じ。PCに鍵が要る（`docs/encrypted-storage.md`）。鍵ファイルの中身は読まない・表示しない。
     - 前日以前の入力済みの枠を `templates.json` から消して `push` すると、「転記済み」として「過去」に移り、30日後に消える。**転記を確認した枠だけを消すこと**。消さなかった枠は残り続ける。

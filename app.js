@@ -31,12 +31,12 @@ const savedSelection = new Map();
 const collapsedSavedGroups = new Set();
 
 const UNGROUPED = "";
-/** Entries whose 授業日 is over, whatever their group. Starts folded, unlike the others. */
+/** Entries whose 授業日 is over or that are already in Comiru, whatever their group. Starts folded, unlike the others. */
 const PAST_GROUP = "__past__";
 const isGroupOpen = (key) => collapsedSavedGroups.has(key) === key.endsWith(`:${PAST_GROUP}`);
-const bucketOf = (s) => (FrameVault.isPast(s) ? PAST_GROUP : (s.group || "").trim());
+const bucketOf = (s) => (FrameVault.inPast(s) ? PAST_GROUP : (s.group || "").trim());
 /** 「すべて選択」 must not reach entries that are folded away in 過去. */
-const selectableInputs = (t) => t.savedInputs.filter((s) => !FrameVault.isPast(s) || isGroupOpen(`${t.id}:${PAST_GROUP}`));
+const selectableInputs = (t) => t.savedInputs.filter((s) => !FrameVault.inPast(s) || isGroupOpen(`${t.id}:${PAST_GROUP}`));
 
 /** Saved inputs bucketed by group, groups in natural order (4講 < 5講 < 10講), then ungrouped, then past. */
 function groupedSavedInputs(list) {
@@ -280,7 +280,8 @@ function persistActiveSavedInput(t) {
   if (SyncMerge.sameContent(t, snap, { values, selections: branchSelections })) return snap;
   snap.values = values;
   snap.selections = branchSelections;
-  snap.savedAt = Date.now();
+  // Always later than before, even if another device's clock was ahead.
+  snap.savedAt = Math.max(Date.now(), (snap.savedAt || 0) + 1);
   saveTemplates();
   return snap;
 }
@@ -497,6 +498,7 @@ function render() {
           ${selecting ? `<span class="saved-input-tick" aria-hidden="true">${ticked ? "☑" : "☐"}</span>` : ""}
           <span class="saved-input-name">${escapeHtml(s.name)}</span>
           ${isEditing ? `<span class="saved-input-badge">編集中</span>` : ""}
+          ${FrameVault.isDone(s) && !isEditing ? `<span class="saved-input-badge">転記済み</span>` : ""}
           <span class="saved-input-date">${formatSavedAt(s.savedAt)}</span>
           ${selecting ? "" : `
           <div class="saved-input-actions">

@@ -1,6 +1,7 @@
 // Sync storage for the app (replaces the old GitHub-repo sync).
 //
-//   GET  /api/sync                          -> { version, data }   (data is null until the first write)
+//   GET  /api/sync                          -> { version, data, line }   (data is null until the first
+//                                              write; `line`: see api/vault.js)
 //   PUT  /api/sync  { baseVersion, data, merge: 2 }
 //                                           -> { version }          409 { version } if someone wrote first
 //
@@ -88,8 +89,8 @@ module.exports = async (req, res) => {
     const { active, allowed } = await vault.gate(req.headers["x-vault-token"]);
     if (active && !allowed) return send(res, 423, { error: "moved" });
     if (req.method === "GET") {
-      const [v, d] = await redis(cfg, ["HMGET", KEY, "v", "d"]);
-      return send(res, 200, { version: Number(v) || 0, data: d ? JSON.parse(d) : null });
+      const [v, d, line] = await redis(cfg, ["HMGET", KEY, "v", "d", "line"]);
+      return send(res, 200, { version: Number(v) || 0, data: d ? JSON.parse(d) : null, line: line || "sync" });
     }
     if (req.method === "PUT") {
       const body = await readBody(req);

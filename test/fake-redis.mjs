@@ -19,6 +19,7 @@ const TWINS = {
   },
   "vault:write"(call, K, A) {
     if (call("HGET", K[0], "rev") !== A[0]) return 0;
+    if (call("HGET", K[0], "state") === "active" && call("GET", K[3]) !== K[4]) return 0;
     if (A[1] !== "") {
       const all = call("HGETALL", K[1]);
       if (all.length) { call("HSET", K[2], ...all); call("EXPIRE", K[2], A[1]); }
@@ -34,22 +35,32 @@ const TWINS = {
     if ((call("GET", K[0]) || "") !== A[0]) return 0;
     if (call("HGET", K[1], "rev") !== A[2]) return 0;
     if (A[3] === "sync" && (call("HGET", K[3], "v") || "0") !== A[4]) return 0;
-    if (A[3] === "vault" && call("HGET", K[4], "rev") !== A[4]) return 0;
+    if (A[3] === "vault" && call("HGET", K[5], "rev") !== A[4]) return 0;
+    let line = A[7];
+    if (A[3] === "vault") line = call("HGET", K[5], "line") || line;
+    if (A[3] === "sync" && call("EXISTS", K[3]) === 1) {
+      line = call("HGET", K[3], "line") || "sync";
+      call("RENAME", K[3], K[4]);
+      call("HSET", K[3], "v", Number(A[4]) + 1);
+    }
     call("SET", K[0], A[1]);
-    call("HSET", K[1], "state", "active", "day", A[5]);
+    call("HSET", K[1], "state", "active", "day", A[5], "line", line);
     call("PERSIST", K[1]); call("PERSIST", K[2]);
-    for (const k of K.slice(4)) A[3] === "vault" ? call("DEL", k) : call("EXPIRE", k, A[6]);
+    for (const k of K.slice(5)) A[3] === "vault" ? call("DEL", k) : call("EXPIRE", k, A[6]);
     return 1;
   },
   "vault:close"(call, K, A) {
     if (call("GET", K[0]) !== A[0] || call("HGET", K[1], "rev") !== A[1]) return 0;
     if ((call("HGET", K[3], "v") || "0") !== A[2]) return 0;
+    call("HSET", K[3], "line", call("HGET", K[1], "line") || "sync");
     call("DEL", K[0]); call("EXPIRE", K[1], A[3]); call("EXPIRE", K[2], A[3]);
     return 1;
   },
   "vault:finish"(call, K, A) {
     if (call("GET", K[0]) !== A[0]) return 0;
-    call("DEL", K[1]); call("DEL", K[2]);
+    const v = call("HGET", K[1], "v");
+    for (const k of K.slice(1)) call("DEL", k);
+    if (v) call("HSET", K[1], "v", v);
     return 1;
   },
 };
@@ -93,6 +104,7 @@ export function fakeRedis() {
   const ops = {
     GET: (k) => alive(k) ?? null,
     SET: (k, v) => { db.set(k, v); ends.delete(k); return "OK"; },
+    RENAME: (a, b) => { if (alive(a) === undefined) throw new Error("no such key"); db.set(b, db.get(a)); db.delete(a); ends.delete(b); if (ends.has(a)) { ends.set(b, ends.get(a)); ends.delete(a); } return "OK"; },
     EXISTS: (k) => (alive(k) === undefined ? 0 : 1),
     DEL: (k) => { ends.delete(k); return db.delete(k) ? 1 : 0; },
     HGET: (k, f) => alive(k)?.[f] ?? null,
@@ -116,5 +128,14 @@ export function fakeRedis() {
     if (!ops[cmd]) throw new Error(`fake redis: ${cmd}`);
     return ops[cmd](...args.map(String));
   }
-  return { call, db, ends, dump: () => { for (const k of [...db.keys()]) alive(k); return JSON.stringify([...db]); } };
+  // For tests that need something to happen just before a script runs.
+  const hooks = {};
+  const evalScript = ops.EVAL;
+  ops.EVAL = (src, ...rest) => {
+    const name = /^\s*-- (\S+)/.exec(src)?.[1];
+    const hook = hooks[name];
+    if (hook) { delete hooks[name]; hook(); }
+    return evalScript(src, ...rest);
+  };
+  return { call, hooks, db, ends, dump: () => { for (const k of [...db.keys()]) alive(k); return JSON.stringify([...db]); } };
 }

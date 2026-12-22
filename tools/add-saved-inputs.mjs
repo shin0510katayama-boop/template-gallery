@@ -21,7 +21,7 @@ let group = "";
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--group") { group = (args[++i] || "").trim(); continue; }
   const name = args[i];
-  const existing = t.savedInputs.find((s) => s.name === name && !FrameVault.isPast(s));
+  const existing = t.savedInputs.find((s) => s.name === name && !FrameVault.inPast(s));
   if (existing) {
     if (group && !existing.group) { existing.group = group; grouped.push(`${name}→${group}`); }
     continue;
