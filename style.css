@@ -57,6 +57,8 @@
 html {
   touch-action: manipulation;
   scroll-padding-top: 60px;
+  /* iPhoneで上端を引っぱったときのバウンスで、帯の上に地の色が出ないようにする */
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -125,6 +127,19 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   padding: 0 max(16px, (100% - 928px) / 2);
   background: var(--navy);
   border-bottom: 3px solid var(--gold);
+}
+
+/* 帯の上に紺を伸ばしておき、バウンスやキーボードを閉じた後のずれで帯が下がっても
+   ステータスバーとの間に隙間が見えないようにする（ふだんは画面の外で見えない） */
+.app-header::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 100vh;
+  background: var(--navy);
+  pointer-events: none;
 }
 
 .app-header .btn {
