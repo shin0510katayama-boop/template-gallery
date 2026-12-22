@@ -478,6 +478,7 @@ const TemplateSync = (() => {
     if (!s.secret) return "未設定（この端末の中だけに保存されています）";
     if (TemplateSync.syncing) return "同期中…";
     if (s.lastError) return s.lastError;
+    if (!TemplateSync.canEncrypt) return "未送信の入力があります";
     if (s.lastSyncedAt) {
       const d = new Date(s.lastSyncedAt);
       return `同期済み（${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}）`;
