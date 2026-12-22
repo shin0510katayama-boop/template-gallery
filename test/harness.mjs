@@ -9,12 +9,20 @@ import { createRequire } from "node:module";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import FrameVault from "../frame-vault.js";
+import { fakeRedis } from "./fake-redis.mjs";
 
 const run = promisify(execFile);
 const require = createRequire(import.meta.url);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n");
-const SECRET = "test-only";
+export const SECRET = "test-only";
+
+// Tests move the clock forward for the server, the phones and the PC tools alike.
+let shift = 0;
+const realNow = Date.now;
+Date.now = () => realNow() + shift;
+const SHIFT_CLOCK = "data:text/javascript,const n=Date.now,s=Number(process.env.TEST_SHIFT);Date.now=()=>n()+s";
 
 const FILES = {
   now: { api: "api/sync.js", sync: "sync.js", app: "app.js", cli: "tools/sync-cli.mjs" },
@@ -44,38 +52,41 @@ function listen(handler) {
 }
 
 export async function world(t, { server = "now", saved = [], deleted = {} } = {}) {
-  const hash = {};
-  const history = [];
+  const store = fakeRedis();
+  store.call("HSET", "template:sync", "v", "1", "d", JSON.stringify({ schema: 1, templates: [report(saved)], deleted }));
+  const hash = store.db.get("template:sync");
   const redis = await listen(async (req, res) => {
     let body = "";
     for await (const c of req) body += c;
-    const [cmd, ...a] = JSON.parse(body);
-    let result;
-    if (cmd === "HMGET") result = a.slice(1).map((k) => hash[k] ?? null);
-    else {
-      const [base, data, , at, trash] = a.slice(4); // EVAL script 2 key history ...
-      const cur = Number(hash.v) || 0;
-      if (cur !== Number(base)) result = [0, cur];
-      else {
-        if (hash.d) history.unshift(hash.d);
-        Object.assign(hash, { v: String(cur + 1), d: data, t: at }, trash === undefined ? {} : { x: trash });
-        result = [1, cur + 1];
-      }
-    }
-    res.end(JSON.stringify({ result }));
+    try { res.end(JSON.stringify({ result: store.call(...JSON.parse(body)) })); } catch (e) { res.end(JSON.stringify({ error: String(e) })); }
   });
   process.env.SYNC_SECRET = SECRET;
   process.env.KV_REST_API_URL = redis.url;
   process.env.KV_REST_API_TOKEN = "x";
   let handler = require(path.join(ROOT, FILES[server].api));
-  const api = await listen((req, res) => handler(req, res));
+  const vaultHandler = require(path.join(ROOT, "api/vault.js"));
+  const w = { fault: null, seen: [] };
+  const api = await listen(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    req.body = body || undefined;
+    const isVault = req.url.startsWith("/api/vault");
+    const op = `${isVault ? "vault" : "sync"}:${isVault && body ? JSON.parse(body).op : req.method}`;
+    if (isVault) w.seen.push(req.url + JSON.stringify(req.headers) + body);
+    const cut = w.fault && w.fault(op);
+    if (cut === "before") return req.socket.destroy();
+    if (cut === "after") { res.end = () => { req.socket.destroy(); }; }
+    return (isVault ? vaultHandler : handler)(req, res);
+  });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sync-test-"));
-  t.after(() => { api.close(); redis.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
-  Object.assign(hash, { v: "1", d: JSON.stringify({ schema: 1, templates: [report(saved)], deleted }) });
+  t.after(() => { shift = 0; api.close(); redis.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
   const data = () => JSON.parse(hash.d);
-  const w = {
+  return Object.assign(w, {
     data,
+    store,
+    vaultUrl: `${api.url}/api/vault`,
+    laterDays(n) { shift += n * 86400e3; },
     version: () => Number(hash.v),
     redis: hash,
     useServer: (v) => { handler = require(path.join(ROOT, FILES[v].api)); },
@@ -83,8 +94,7 @@ export async function world(t, { server = "now", saved = [], deleted = {} } = {}
     frames: () => Object.fromEntries((data().templates[0]?.savedInputs || []).map((s) => [s.name, s.values.f1])),
     phone: (version, store) => phone(api.url, version, store),
     pc: (version) => pc(api.url, version, fs.mkdtempSync(path.join(tmp, "pc-"))),
-  };
-  return w;
+  });
 }
 
 /** The app without its screen: real sync.js plus the real saved-entry functions of app.js. */
@@ -93,7 +103,7 @@ function phone(url, version, store = {}) {
   store["templateCopier.sync.v2"] ??= JSON.stringify({ secret: SECRET, version: null, deleted: {}, dirty: false });
   const flags = { focused: false, online: true };
   const c = vm.createContext({
-    console, clearTimeout, navigator: { onLine: true }, crypto,
+    console, TextEncoder, TextDecoder, URLSearchParams, btoa, atob, now: () => Date.now(), clearTimeout, navigator: { onLine: true }, crypto,
     setTimeout: (fn, ms) => setTimeout(fn, ms / 50),
     window: { addEventListener() {} },
     document: {
@@ -108,7 +118,8 @@ function phone(url, version, store = {}) {
   const app = read(FILES[version].app);
   const from = app.indexOf("function selectedOptionId");
   const to = app.indexOf("// ---- 一時保存の選択モード");
-  if (version === "now") vm.runInContext(read("sync-merge.js"), c);
+  vm.runInContext("Date.now = now;", c);
+  if (version === "now") for (const f of ["sync-merge.js", "frame-vault.js"]) vm.runInContext(read(f), c);
   vm.runInContext(`
     const STORAGE_KEY = "templateCopier.templates.v1";
     let templates = ${JSON.stringify(templatesOnLoad)};
@@ -134,7 +145,7 @@ function phone(url, version, store = {}) {
     };`, c);
   const a = c.api;
   return {
-    store, flags,
+    store, flags, sync: a.sync,
     open: (n) => a.open(n), leave: () => a.leave(),
     type: (n, text, field = "f1") => { a.open(n); a.write(field, text); },
     write: (text, field = "f1") => a.write(field, text),
@@ -145,7 +156,8 @@ function phone(url, version, store = {}) {
       for (let i = 0; i < 200; i++) {
         if (!a.sync.syncing) {
           await a.sync.sync();
-          if (!a.sync.syncing && !a.sync.state.dirty) { if (a.sync.state.lastError) throw new Error(a.sync.state.lastError); return; }
+          if (!a.sync.syncing && a.sync.state.lastError) throw new Error(a.sync.state.lastError);
+          if (!a.sync.syncing && !a.sync.state.dirty) return;
         }
         await new Promise((r) => setTimeout(r, 10));
       }
@@ -156,10 +168,15 @@ function phone(url, version, store = {}) {
 }
 
 function pc(url, version, dir) {
-  const env = { ...process.env, TEMPLATE_SYNC_SECRET: SECRET, TEMPLATE_SYNC_URL: `${url}/api/sync` };
-  const node = async (file, args) => (await run(process.execPath, [path.join(ROOT, file), ...args], { env, cwd: dir })).stdout;
+  const keyFile = path.join(dir, "key.txt");
+  const env = { ...process.env, TEMPLATE_SYNC_SECRET: SECRET, TEMPLATE_SYNC_URL: `${url}/api/sync`, TEMPLATE_DATA_KEY_FILE: keyFile };
+  const node = async (file, args) => (await run(process.execPath, ["--import", SHIFT_CLOCK, path.join(ROOT, file), ...args], { env: { ...env, TEST_SHIFT: String(shift) }, cwd: dir })).stdout;
   const file = path.join(dir, "templates.json");
   return {
+    dir, keyFile,
+    setKey: (code) => fs.writeFileSync(keyFile, code),
+    cli: (...args) => node(FILES[version].cli, args),
+    view: () => JSON.parse(fs.readFileSync(file, "utf8")),
     pull: () => node(FILES[version].cli, ["pull", "--dir", dir]),
     push: () => node(FILES[version].cli, ["push", "--dir", dir]),
     add: (...args) => node("tools/add-saved-inputs.mjs", ["指導報告書", ...args]),
@@ -197,3 +214,26 @@ export async function typeDuringPcJob(t, v) {
   await ph.settle();
   return { server: w.frames(), phone: ph.frames() };
 }
+
+// ---- 暗号化した保存場所 ----
+export const NAMES = ["架空 花子", "架空 次郎", "架空 三郎"];
+export const frames = () => [entry("a", NAMES[0], "5", "一次関数の文章題"), entry("b", NAMES[1], "6"), entry("c", NAMES[2], "7", "英作文\n「引用」と改行")];
+export const day = (n = 0) => FrameVault.addDays(FrameVault.today(), n);
+
+/** A world already switched over: one phone and one PC, both holding the 鍵. */
+export async function switched(t, saved = frames()) {
+  const w = await world(t, { saved });
+  const code = await FrameVault.newKey();
+  const ph = w.phone("now");
+  await ph.settle();
+  await ph.sync.setKey(code);
+  await ph.sync.encrypt();
+  const pc = w.pc("now");
+  pc.setKey(code);
+  const client = await FrameVault.connect({ code, url: w.vaultUrl });
+  const held = async () => (await client.read()).data.templates[0].savedInputs;
+  const texts = async () => Object.fromEntries((await held()).map((s) => [s.name, s.values.f1]));
+  const other = async (k = code) => { const p = w.phone("now"); await p.sync.setKey(k); await p.settle(); return p; };
+  return { w, code, ph, pc, client, held, texts, other };
+}
+export const TEXTS = { [NAMES[0]]: "一次関数の文章題", [NAMES[1]]: "", [NAMES[2]]: "英作文\n「引用」と改行" };

@@ -911,6 +911,29 @@ dialog label {
   overflow-wrap: anywhere;
 }
 
+.key-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.key-row { display: flex; gap: 8px; }
+.key-row input { flex: 1; min-width: 0; height: 48px; }
+.key-row .btn { flex: none; }
+.key-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.key-section [hidden], #key-check-row[hidden] { display: none; }
+.key-section[hidden] { display: none; }
+#key-check { width: 100%; height: 48px; }
+.key-code {
+  margin: 0;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: var(--tint);
+  font: 600 1.05rem/1.7 ui-monospace, Menlo, Consolas, monospace;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.restore-list { max-height: 40vh; overflow-y: auto; }
+.restore-item { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.restore-item input { width: 20px; height: 20px; flex: none; }
+.restore-item small { display: block; color: var(--text-muted); font-weight: 400; }
+
 .toast {
   position: fixed;
   bottom: calc(var(--create-bottom) + 64px);

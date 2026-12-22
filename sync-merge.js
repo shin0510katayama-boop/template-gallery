@@ -243,5 +243,5 @@
     return out;
   }
 
-  return { TOMBSTONE_TTL, merge, mergeLegacy, nextTrash, sameContent, sameTemplate, contentKey, stable, normalize };
+  return { TOMBSTONE_TTL, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
 });

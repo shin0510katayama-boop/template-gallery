@@ -4,9 +4,11 @@
 // any --group get no group. Blank = every 〔入力欄〕 at its default and every 【分岐】 on
 // its first option, the same state the app starts a new entry from.
 // If a name already exists without a group, it is given the group instead of a
-// duplicate. Works on ./templates.json (run it inside the sync-cli work dir), then `sync-cli.mjs push`.
+// duplicate. New entries get today's 授業日; one left from an earlier day does not count
+// as existing. Works on ./templates.json (run it inside the sync-cli work dir), then `sync-cli.mjs push`.
 import fs from "node:fs";
 import crypto from "node:crypto";
+import FrameVault from "../frame-vault.js";
 
 const [title, ...args] = process.argv.slice(2);
 const d = JSON.parse(fs.readFileSync("templates.json", "utf8"));
@@ -19,14 +21,14 @@ let group = "";
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--group") { group = (args[++i] || "").trim(); continue; }
   const name = args[i];
-  const existing = t.savedInputs.find((s) => s.name === name);
+  const existing = t.savedInputs.find((s) => s.name === name && !FrameVault.isPast(s));
   if (existing) {
     if (group && !existing.group) { existing.group = group; grouped.push(`${name}→${group}`); }
     continue;
   }
   const values = Object.fromEntries(t.fields.map((f) => [f.id, f.default || ""]));
   const selections = Object.fromEntries(t.slots.map((s) => [s.id, s.options[0]?.id]));
-  const entry = { id: crypto.randomUUID(), name, values, selections, savedAt: Date.now() };
+  const entry = { id: crypto.randomUUID(), name, values, selections, savedAt: Date.now(), date: FrameVault.today() };
   if (group) entry.group = group;
   t.savedInputs.push(entry);
   added.push(group ? `${group} ${name}` : name);

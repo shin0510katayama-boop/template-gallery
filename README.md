@@ -16,6 +16,8 @@
 
 データはブラウザの localStorage に保存されます。「同期」に合言葉を入れると、このアプリの `/api/sync`（Vercelの関数＋Upstash Redis）とも同期します（開いたとき・前面に戻したとき・保存の1.5秒後）。一時保存1件ごとに突き合わせ（`sync-merge.js`）、片方に無いだけの枠は残し、削除した枠だけを記録して消します。消すのと同時に別の端末で書いた枠は、書いた文を優先して残します。合言葉に期限はありません（ver1.14.0でGitHubトークン方式から切り替え）。
 
+「同期」の中の「鍵」で、サーバーには読めない形（暗号化）の保存に切り替えられます。切り替えの手順、鍵をなくしたとき、戻し方は [docs/encrypted-storage.md](docs/encrypted-storage.md) を参照。授業日が過ぎた枠は「過去」にまとまります。
+
 ### サーバー側の設定（Vercel）
 
 - Storage → Upstash for Redis を作ってこのプロジェクトに接続（`KV_REST_API_URL` / `KV_REST_API_TOKEN` が入る）

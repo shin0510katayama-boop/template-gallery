@@ -31,16 +31,24 @@ const savedSelection = new Map();
 const collapsedSavedGroups = new Set();
 
 const UNGROUPED = "";
+/** Entries whose 授業日 is over, whatever their group. Starts folded, unlike the others. */
+const PAST_GROUP = "__past__";
+const isGroupOpen = (key) => collapsedSavedGroups.has(key) === key.endsWith(`:${PAST_GROUP}`);
+const bucketOf = (s) => (FrameVault.isPast(s) ? PAST_GROUP : (s.group || "").trim());
+/** 「すべて選択」 must not reach entries that are folded away in 過去. */
+const selectableInputs = (t) => t.savedInputs.filter((s) => !FrameVault.isPast(s) || isGroupOpen(`${t.id}:${PAST_GROUP}`));
 
-/** Saved inputs bucketed by group, groups in natural order (4講 < 5講 < 10講), ungrouped last. */
+/** Saved inputs bucketed by group, groups in natural order (4講 < 5講 < 10講), then ungrouped, then past. */
 function groupedSavedInputs(list) {
   const buckets = new Map();
   for (const s of list) {
-    const g = (s.group || "").trim();
+    const g = bucketOf(s);
     if (!buckets.has(g)) buckets.set(g, []);
     buckets.get(g).push(s);
   }
   return [...buckets.entries()].sort(([a], [b]) => {
+    if (a === PAST_GROUP) return 1;
+    if (b === PAST_GROUP) return -1;
     if (a === UNGROUPED) return 1;
     if (b === UNGROUPED) return -1;
     return a.localeCompare(b, "ja", { numeric: true });
@@ -504,7 +512,7 @@ function render() {
 
     // Cards whose saved inputs carry no group keep the plain flat list; headings
     // only appear once something is actually grouped.
-    const usesGroups = t.savedInputs.some((s) => (s.group || "").trim());
+    const usesGroups = t.savedInputs.some((s) => bucketOf(s));
     let savedInputsHtml = "";
     if (sortedSavedInputs.length > 0 && !usesGroups) {
       savedInputsHtml = `<ul class="saved-inputs-list">${sortedSavedInputs.map(savedItemHtml).join("")}</ul>`;
@@ -512,12 +520,12 @@ function render() {
       savedInputsHtml = groupedSavedInputs(sortedSavedInputs).map(([g, items]) => {
         const key = `${t.id}:${g}`;
         const hasEditing = !!editingSnap && items.some((s) => s.id === editingSnap.id);
-        const open = !collapsedSavedGroups.has(key) || hasEditing;
+        const open = isGroupOpen(key) || hasEditing;
         return `
           <div class="saved-group">
             <button type="button" class="saved-group-head" data-id="${t.id}" data-group="${escapeAttr(g)}" aria-expanded="${open}">
               <span class="saved-group-caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
-              <span class="saved-group-name">${escapeHtml(g || "未分類")}</span>
+              <span class="saved-group-name">${escapeHtml(g === PAST_GROUP ? "過去" : g || "未分類")}</span>
               <span class="saved-group-count">${items.length}</span>
             </button>
             ${open ? `<ul class="saved-inputs-list">${items.map(savedItemHtml).join("")}</ul>` : ""}
@@ -526,7 +534,7 @@ function render() {
     }
 
     const pickedCount = selecting ? selectedSnapshots(t).length : 0;
-    const allPicked = pickedCount > 0 && pickedCount === t.savedInputs.length;
+    const allPicked = pickedCount > 0 && pickedCount >= selectableInputs(t).length;
     const selectionBar = `
       <div class="saved-selection-bar">
         <button type="button" class="btn-toggle-all-selected" data-id="${t.id}">${allPicked ? "すべて解除" : "すべて選択"}</button>
@@ -1271,8 +1279,8 @@ grid.addEventListener("click", async (e) => {
     const t = templates.find((x) => x.id === id);
     const picked = t && selectionOf(t);
     if (!picked) return;
-    if (selectedSnapshots(t).length === t.savedInputs.length) picked.clear();
-    else t.savedInputs.forEach((s) => picked.add(s.id));
+    if (selectedSnapshots(t).length >= selectableInputs(t).length) picked.clear();
+    else selectableInputs(t).forEach((s) => picked.add(s.id));
     render();
   } else if (target.classList.contains("btn-delete-selected")) {
     const t = templates.find((x) => x.id === id);
@@ -1439,7 +1447,7 @@ function commitSavedInputDialog() {
     // Write any half-typed edit into the saved input we are about to leave behind.
     flushAutoSave();
     const { values, selections: branchSelections } = captureCurrentState(t);
-    const entry = { id: uid(), name, values, selections: branchSelections, savedAt: Date.now() };
+    const entry = { id: uid(), name, values, selections: branchSelections, savedAt: Date.now(), date: FrameVault.today() };
     if (group) entry.group = group;
     t.savedInputs.push(entry);
     collapsedSavedGroups.delete(`${t.id}:${group}`);
@@ -1548,6 +1556,8 @@ document.getElementById("import-file").addEventListener("change", async (e) => {
           id: s.id && newId === item.id ? s.id : uid(),
           name: s.name || "",
           ...(typeof s.group === "string" && s.group.trim() ? { group: s.group.trim() } : {}),
+          ...(typeof s.date === "string" ? { date: s.date } : {}),
+          ...(s.done && typeof s.done === "object" ? { done: s.done } : {}),
           values: s.values && typeof s.values === "object" ? s.values : {},
           selections: s.selections && typeof s.selections === "object" ? s.selections : {},
           savedAt: s.savedAt || Date.now(),

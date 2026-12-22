@@ -105,11 +105,11 @@ test("定期作業：前日分を消して当日分を足し、文章を書き�
   ]);
   assert.match(await pc.push(), /no changes/);
 });
-test("templates.json の形は変わらない", async (t) => {
+test("templates.json の形は、授業日が付くほかは変わらない", async (t) => {
   const { w } = await staleMorning(t, NOW);
   const d = w.data();
   assert.deepEqual(Object.keys(d).sort(), ["deleted", "schema", "templates"]);
-  assert.deepEqual(Object.keys(d.templates[0].savedInputs[0]).sort(), ["group", "id", "name", "savedAt", "selections", "values"]);
+  assert.deepEqual(Object.keys(d.templates[0].savedInputs[0]).sort(), ["date", "group", "id", "name", "savedAt", "selections", "values"]);
   assert.equal(typeof d.deleted.y1, "number");
   assert.ok(!w.redis.x.includes("昨日"));
 });

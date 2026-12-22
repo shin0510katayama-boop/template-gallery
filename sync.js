@@ -5,7 +5,11 @@
 // (SYNC_SECRET). Merging is per 一時保存 against the copy both sides last agreed on
 // (see sync-merge.js); deletions are remembered as tombstones so they do not come back.
 //
-// Loaded after sync-merge.js and app.js, so it shares that script's globals (templates,
+// Once switched over, the shared copy is the encrypted one in /api/vault instead: this
+// device holds the 鍵 (see frame-vault.js) and the server cannot read what it stores.
+// /api/sync answering 423 is how a device learns of the switch.
+//
+// Loaded after sync-merge.js, frame-vault.js and app.js, so it shares that script's globals (templates,
 // render, STORAGE_KEY, autoSavePendingId, showToast, migrateTemplate, activeSavedInput,
 // applySavedInput).
 
@@ -13,9 +17,12 @@ const SYNC_KEY = "templateCopier.sync.v2";
 const SYNC_BASE_KEY = "templateCopier.sync.base.v1"; // what this device and the server last agreed on
 const SYNC_OLD_KEY = "templateCopier.sync.v1"; // GitHub sync (until ver1.13)
 const SYNC_URL = "/api/sync";
+const VAULT_URL = "/api/vault";
+const VAULT_KEY_KEY = "templateCopier.vault.key.v1";
 
 const TemplateSync = (() => {
-  /** @type {{secret:string,version:number|null,deleted:Object<string,number>,dirty:boolean,lastSyncedAt:number|null,lastError:string|null}} */
+  /** `mode` is where the shared copy lives: "sync" (/api/sync) or "vault" (encrypted).
+   * @type {{secret:string,mode:string,version:number|string|null,deleted:Object<string,number>,dirty:boolean,lastSyncedAt:number|null,lastError:string|null}} */
   let state = loadState();
   /** id -> JSON of the template as last written, to spot which ones changed. */
   let snapshot = new Map();
@@ -31,7 +38,7 @@ const TemplateSync = (() => {
   const listeners = new Set();
 
   function loadState() {
-    const base = { secret: "", version: null, deleted: {}, dirty: false, lastSyncedAt: null, lastError: null };
+    const base = { secret: "", mode: "sync", version: null, deleted: {}, dirty: false, lastSyncedAt: null, lastError: null };
     try {
       const saved = localStorage.getItem(SYNC_KEY);
       if (saved) return { ...base, ...JSON.parse(saved) };
@@ -145,6 +152,122 @@ const TemplateSync = (() => {
     return { status: res.status, ...json };
   }
 
+  // ---- 暗号化した保存場所 ----
+  let vault = null;
+
+  const keyCode = () => localStorage.getItem(VAULT_KEY_KEY) || "";
+  async function openVault() {
+    const code = keyCode();
+    if (!code) throw Object.assign(new Error("need_key"), { code: "need_key" });
+    if (!vault || vault.code !== code) {
+      vault = { code, client: await FrameVault.connect({ code, url: VAULT_URL, fetch: (...a) => fetch(...a) }) };
+    }
+    return vault.client;
+  }
+
+  function setMode(mode) {
+    if (state.mode === mode) return;
+    state.mode = mode;
+    state.version = null;
+    saveState();
+  }
+
+  /** The shared copy, from wherever it lives now. */
+  async function pull() {
+    for (let hop = 0; hop < 3; hop++) {
+      try {
+        if (state.mode !== "vault") return await api("GET");
+        const res = await (await openVault()).read();
+        return { ...res, version: `${res.vid}:${res.rev}`, vault: res };
+      } catch (e) {
+        if (state.mode !== "vault" && e.status === 423) setMode("vault");
+        else if (state.mode === "vault" && e.status === 404) setMode("sync");
+        else throw e;
+      }
+    }
+    throw new Error("切り替え中です");
+  }
+
+  async function push(res, data) {
+    if (!res.vault) return api("PUT", { baseVersion: res.version || 0, data: toPayload(data), merge: 2 });
+    const put = await (await openVault()).write(res.vault, data);
+    return { status: put.status, version: `${res.vid}:${put.rev}` };
+  }
+
+  /** Bring everything here up to date, or say why that is not possible. */
+  async function settle() {
+    for (let i = 0; i < 20; i++) {
+      if (!syncing) {
+        await sync();
+        if (state.lastError) throw new Error(state.lastError);
+        if (!syncing && !state.dirty) return;
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    throw new Error("同期が終わりません。少し待ってからやり直してください");
+  }
+
+  async function setKey(code) {
+    const key = await FrameVault.parseKey(code);
+    localStorage.setItem(VAULT_KEY_KEY, key.code);
+    vault = null;
+    state.version = null;
+    state.lastError = null;
+    saveState();
+    return key.code;
+  }
+
+  /** Copy the readable data into encrypted storage and switch every device over. */
+  async function encrypt() {
+    await settle();
+    if (state.mode === "vault") return null;
+    const client = await openVault();
+    const old = await api("GET");
+    const done = await client.moveIn({ secret: state.secret, source: normalize(old.data || {}), from: { sync: old.version || 0 } });
+    setMode("vault");
+    await sync();
+    return done.frames;
+  }
+
+  /** Start over under a new 鍵 with what this device has; the old one stops working. */
+  async function replaceKey(code) {
+    let source = { templates, deleted: state.deleted };
+    let from = { reset: true };
+    try {
+      await settle();
+      const client = await openVault();
+      const now = await client.read();
+      source = now.data;
+      from = { vault: now.vid, rev: now.rev, token: client.token };
+    } catch (e) {
+      // Only a 鍵 that no longer opens anything leaves this device's copy as the source;
+      // any other trouble (offline, say) must not end in throwing newer data away.
+      const lost = await pull().then(() => false, (x) => x.status === 401 || x.code === "need_key");
+      if (!lost || state.mode !== "vault") throw e;
+      // A device that never had the data must not replace it with nothing.
+      if (templates.length === 0) throw Object.assign(new Error("no_data"), { code: "no_data" });
+    }
+    const client = await FrameVault.connect({ code, url: VAULT_URL, fetch: (...a) => fetch(...a) });
+    const done = await client.moveIn({ secret: state.secret, source, from });
+    await setKey(code);
+    await sync();
+    return done.frames;
+  }
+
+  async function copies() {
+    return (await (await openVault()).read()).days.slice().reverse();
+  }
+  async function compareWith(day) {
+    const copy = await (await openVault()).read({ day });
+    return FrameVault.compare({ templates, deleted: state.deleted }, normalize(copy.data));
+  }
+  function restore(picks, day) {
+    templates = FrameVault.restore({ templates, deleted: state.deleted }, picks, day).templates;
+    for (const t of templates) delete state.deleted[t.id];
+    saveTemplates();
+    render();
+  }
+
   function normalize(data) {
     const list = Array.isArray(data) ? data : Array.isArray(data?.templates) ? data.templates : [];
     return {
@@ -162,6 +285,9 @@ const TemplateSync = (() => {
   }
 
   function describeError(e) {
+    if (e.code === "need_key") return "この端末に鍵がありません。下の「鍵」に入れてください";
+    if (e.code === "cannot_decrypt") return "保存された内容を開けませんでした。何も書き換えていません";
+    if (state.mode === "vault" && e.status === 401) return "鍵が違うか、新しい鍵に変わっています。いまの鍵を入れてください";
     if (e.status === 401) return "合言葉が違います";
     if (e.status === 503) return "同期の保存先がまだ準備されていません";
     if (!navigator.onLine) return "オフラインです";
@@ -176,13 +302,21 @@ const TemplateSync = (() => {
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         const seqAtStart = saveSeq;
-        const res = await api("GET");
+        const res = await pull();
         const remoteVersion = res.version || 0;
-        if (remoteVersion === state.version && !state.dirty) break;
+        const overdue = !!res.vault && FrameVault.countFrames(FrameVault.expire(res.vault.data, res.today)) !== FrameVault.countFrames(res.vault.data);
+        if (remoteVersion === state.version && !state.dirty && !overdue) {
+          state.lastSyncedAt = Date.now();
+          state.lastError = null;
+          break;
+        }
 
         const remote = res.data ? normalize(res.data) : { templates: [], deleted: {} };
         if (saveSeq !== seqAtStart || busy()) { again = true; break; }
-        const merged = copy(SyncMerge.merge(base, { templates, deleted: state.deleted }, remote));
+        let merged = SyncMerge.merge(base, { templates, deleted: state.deleted }, remote);
+        // The server cannot tell which entries are 30 days past, so the devices do it.
+        if (res.vault) merged = FrameVault.expire(merged, res.today);
+        merged = copy(merged);
         const changed = !res.data || SyncMerge.stable(copy(remote)) !== SyncMerge.stable(merged);
 
         if (JSON.stringify(merged.templates) !== JSON.stringify(templates)) {
@@ -206,7 +340,7 @@ const TemplateSync = (() => {
         let newVersion = remoteVersion;
         if (changed) {
           const sent = copy(merged);
-          const put = await api("PUT", { baseVersion: remoteVersion, data: toPayload(sent), merge: 2 });
+          const put = await push(res, sent);
           // Someone else wrote in between: start over from their version.
           if (put.status === 409) continue;
           newVersion = put.version;
@@ -229,7 +363,7 @@ const TemplateSync = (() => {
   }
 
   function configure(secret) {
-    if (secret !== state.secret) { state.version = null; state.dirty = true; setBase(null); }
+    if (secret !== state.secret) { state.version = null; state.dirty = true; state.mode = "sync"; setBase(null); }
     state.secret = secret;
     state.lastError = null;
     saveState();
@@ -263,6 +397,13 @@ const TemplateSync = (() => {
     sync,
     configure,
     disconnect,
+    keyCode,
+    setKey,
+    encrypt,
+    replaceKey,
+    copies,
+    compareWith,
+    restore,
     get state() { return state; },
     get syncing() { return syncing; },
     onChange(fn) { listeners.add(fn); },
@@ -295,6 +436,7 @@ const TemplateSync = (() => {
     btn.dataset.state = !s.secret ? "off" : s.lastError ? "error" : "on";
     status.textContent = statusText();
     btnDisconnect.hidden = !s.secret;
+    refreshKey();
   }
 
   btn.addEventListener("click", () => {
@@ -319,6 +461,136 @@ const TemplateSync = (() => {
     TemplateSync.disconnect();
     dialog.close();
     showToast("同期を解除しました");
+  });
+
+  // ---- 鍵と控え ----
+  // Kept to what is needed to register a 鍵 and bring entries back.
+  const $ = (id) => document.getElementById(id);
+  const keyDialog = $("key-dialog");
+  const restoreDialog = $("restore-dialog");
+  let afterKeyNoted = null;
+
+  function refreshKey() {
+    const has = !!TemplateSync.keyCode();
+    const encrypted = TemplateSync.state.mode === "vault";
+    $("key-section").hidden = !TemplateSync.state.secret;
+    $("key-status").textContent = encrypted
+      ? (has ? "暗号化して保存しています" : "ほかの端末で暗号化されています。鍵を入れてください")
+      : (has ? "この端末に鍵があります（まだ切り替えていません）" : "まだ暗号化していません");
+    $("btn-key-new").hidden = has || encrypted;
+    $("btn-key-show").hidden = !has;
+    $("btn-key-file").hidden = !has;
+    $("btn-encrypt").hidden = !has || encrypted;
+    $("btn-restore").hidden = !has || !encrypted;
+    $("btn-key-replace").hidden = !encrypted;
+  }
+
+  const MESSAGES = {
+    bad_code: "鍵の文字が違うようです。もう一度確かめてください",
+    changed: "途中でほかの端末が書き込みました。もう一度押してください（データはそのままです）",
+    verify_failed: "写した内容が一致しなかったので、切り替えませんでした（元のデータはそのままです）",
+    wrong_secret: "合言葉が違います",
+    no_data: "この端末には枠がないので、作り直せません。枠が見えている端末で行ってください",
+  };
+  /** Run something slow with the dialogs shut: syncing waits while one is open. */
+  async function work(label, fn) {
+    dialog.close();
+    showToast(label);
+    try { showToast(await fn()); } catch (e) { showToast(MESSAGES[e.code] || `できませんでした（${e.message}）`); }
+    refresh();
+  }
+
+  /** Show a 鍵; with `next`, go on only once its last letters have been typed back. */
+  function showKey(code, next) {
+    afterKeyNoted = next || null;
+    $("key-code").textContent = code;
+    $("key-check-row").hidden = !next;
+    $("key-check").value = "";
+    $("btn-key-ok").textContent = next ? "控えました" : "閉じる";
+    keyDialog.showModal();
+  }
+  $("key-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const code = $("key-code").textContent;
+    if (afterKeyNoted && $("key-check").value.trim().toUpperCase() !== code.slice(-5)) {
+      showToast("最後の5文字が違います");
+      return;
+    }
+    const next = afterKeyNoted;
+    keyDialog.close();
+    if (next) next(code);
+  });
+  $("btn-key-cancel").addEventListener("click", () => keyDialog.close());
+  keyDialog.addEventListener("close", () => { $("key-code").textContent = ""; afterKeyNoted = null; });
+  $("btn-key-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("key-code").textContent); showToast("コピーしました ✓"); } catch { showToast("コピーに失敗しました"); }
+  });
+
+  $("btn-key-new").addEventListener("click", async () => {
+    showKey(await FrameVault.newKey(), async (code) => { await TemplateSync.setKey(code); refresh(); showToast("この端末に鍵を入れました"); });
+  });
+  $("btn-key-show").addEventListener("click", () => showKey(TemplateSync.keyCode()));
+  $("btn-key-file").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([TemplateSync.keyCode() + "\n"], { type: "text/plain" }));
+    a.download = "template-key.txt";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $("btn-key-set").addEventListener("click", () => {
+    const code = $("key-input").value;
+    if (!code.trim()) { showToast("鍵を入れてください"); return; }
+    if (TemplateSync.keyCode() && !confirm("この端末の鍵を入れ替えますか?")) return;
+    work("確かめています…", async () => {
+      await TemplateSync.setKey(code);
+      $("key-input").value = "";
+      await TemplateSync.sync();
+      return TemplateSync.state.lastError || "この端末に鍵を入れました";
+    });
+  });
+  $("btn-encrypt").addEventListener("click", () => {
+    if (!confirm("暗号化した保存場所に切り替えますか?\n\n・鍵を紙などに控えましたか\n・PCにも鍵を入れましたか\n\n元のデータはまだ消しません。")) return;
+    work("写して確かめています…", async () => `${await TemplateSync.encrypt()}件を確かめて切り替えました`);
+  });
+  $("btn-key-replace").addEventListener("click", async () => {
+    if (!confirm("新しい鍵を作りますか?\n\nいまの鍵は使えなくなり、ほかの端末にも新しい鍵を入れ直します。これまでの日ごとの控えは引き継がれません。\n\nこの端末でいまの鍵が使えないときは、この端末に見えている枠だけで作り直します。鍵が使える端末があれば、そちらで行ってください。")) return;
+    showKey(await FrameVault.newKey(), (code) => work("新しい鍵で写しています…", async () => `${await TemplateSync.replaceKey(code)}件を新しい鍵に移しました`));
+  });
+
+  let found = [];
+  async function showDay() {
+    const day = $("restore-day").value;
+    const list = $("restore-list");
+    found = [];
+    list.textContent = "読み込み中…";
+    try {
+      const items = await TemplateSync.compareWith(day);
+      if (day !== $("restore-day").value) return;
+      found = items;
+    } catch (e) { list.textContent = `読み込めませんでした（${e.message}）`; return; }
+    const why = { missing: "今はない", emptied: "今は空", differs: "今と違う（別の枠として戻す）" };
+    list.innerHTML = found.map((x, i) => `
+      <label class="restore-item"><input type="checkbox" value="${i}"${x.suggested ? " checked" : ""} />
+      <span>${escapeHtml([x.entry.group, x.entry.name].filter(Boolean).join(" "))}<small>${why[x.kind]}</small></span></label>`).join("") || "今と違う枠はありません";
+  }
+  $("btn-restore").addEventListener("click", async () => {
+    let days;
+    try { days = await TemplateSync.copies(); } catch (e) { showToast(`読み込めませんでした（${e.message}）`); return; }
+    if (days.length === 0) { showToast("控えはまだありません（翌日からたまります）"); return; }
+    $("restore-day").innerHTML = days.map((d) => `<option>${escapeHtml(d)}</option>`).join("");
+    restoreDialog.showModal();
+    showDay();
+  });
+  $("restore-day").addEventListener("change", showDay);
+  $("btn-restore-cancel").addEventListener("click", () => restoreDialog.close());
+  $("restore-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const picks = [...document.querySelectorAll("#restore-list input:checked")].map((x) => found[Number(x.value)]);
+    if (picks.length === 0) { showToast("戻す枠を選んでください"); return; }
+    restoreDialog.close();
+    dialog.close();
+    TemplateSync.restore(picks, $("restore-day").value);
+    showToast(`${picks.length}件を戻しました`);
   });
 
   TemplateSync.onChange(refresh);
