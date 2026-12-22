@@ -1,12 +1,19 @@
 // Sync storage for the app (replaces the old GitHub-repo sync).
 //
 //   GET  /api/sync                          -> { version, data }   (data is null until the first write)
-//   PUT  /api/sync  { baseVersion, data }   -> { version }          409 { version } if someone wrote first
+//   PUT  /api/sync  { baseVersion, data, merge: 2 }
+//                                           -> { version }          409 { version } if someone wrote first
+//
+// `merge: 2` says the writer matched entries one by one (sync-merge.js, ver1.16 on) and
+// records what it deleted, so its data is stored as sent. Without it the writer is an
+// older screen or tool that may be missing entries: the server matches them itself, and
+// if that changed anything it stores the result and answers 409 so the writer rereads.
 //
 // Every request needs `Authorization: Bearer <SYNC_SECRET>`. Data lives in Upstash
 // Redis (Vercel Marketplace "Upstash for Redis"), reached over its REST API so no
 // packages are needed. Each write keeps the previous copy in a short history list.
 const crypto = require("crypto");
+const SyncMerge = require("../sync-merge.js");
 
 const KEY = "template:sync";
 const HISTORY_KEY = "template:sync:history";
@@ -21,7 +28,7 @@ if old then
   redis.call('LPUSH', KEYS[2], old)
   redis.call('LTRIM', KEYS[2], 0, tonumber(ARGV[3]) - 1)
 end
-redis.call('HSET', KEYS[1], 'v', cur + 1, 'd', ARGV[2], 't', ARGV[4])
+redis.call('HSET', KEYS[1], 'v', cur + 1, 'd', ARGV[2], 't', ARGV[4], 'x', ARGV[5])
 return {1, cur + 1}
 `;
 
@@ -56,6 +63,8 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 }
 
+const digest = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 function send(res, status, obj) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -80,11 +89,21 @@ module.exports = async (req, res) => {
       if (!Number.isInteger(base) || base < 0 || !body.data || !Array.isArray(body.data.templates)) {
         return send(res, 400, { error: "bad_request" });
       }
+      // 'x' holds digests of deleted entries (no text, no names).
+      const [v, d, x] = await redis(cfg, ["HMGET", KEY, "v", "d", "x"]);
+      const current = Number(v) || 0;
+      if (current !== base) return send(res, 409, { version: current });
+      const stored = d ? JSON.parse(d) : null;
+      const trash = x ? JSON.parse(x) : {};
+      const { data, same } = body.merge === 2 || !stored
+        ? { data: body.data, same: true }
+        : SyncMerge.mergeLegacy(stored, body.data, trash, digest);
+      const nextTrash = SyncMerge.nextTrash(stored, data, trash, digest);
       const [ok, version] = await redis(cfg, [
         "EVAL", CAS_SCRIPT, "2", KEY, HISTORY_KEY,
-        String(base), JSON.stringify(body.data), String(HISTORY_LEN), new Date().toISOString(),
+        String(base), JSON.stringify(data), String(HISTORY_LEN), new Date().toISOString(), JSON.stringify(nextTrash),
       ]);
-      return send(res, ok === 1 ? 200 : 409, { version: Number(version) });
+      return send(res, ok === 1 && same ? 200 : 409, { version: Number(version) });
     }
     res.setHeader("Allow", "GET, PUT");
     return send(res, 405, { error: "method_not_allowed" });

@@ -268,6 +268,8 @@ function persistActiveSavedInput(t) {
   const snap = activeSavedInput(t);
   if (!snap) return null;
   const { values, selections: branchSelections } = captureCurrentState(t);
+  // Opening or leaving an entry is not an edit: it must not count as newer.
+  if (SyncMerge.sameContent(t, snap, { values, selections: branchSelections })) return snap;
   snap.values = values;
   snap.selections = branchSelections;
   snap.savedAt = Date.now();
@@ -1542,7 +1544,8 @@ document.getElementById("import-file").addEventListener("change", async (e) => {
         })),
         fields: migrated.fields.map((f) => ({ id: f.id || uid(), label: f.label || "", default: f.default || "" })),
         savedInputs: migrated.savedInputs.map((s) => ({
-          id: s.id || uid(),
+          // Ids are unique across templates, so a copy next to its original gets new ones.
+          id: s.id && newId === item.id ? s.id : uid(),
           name: s.name || "",
           ...(typeof s.group === "string" && s.group.trim() ? { group: s.group.trim() } : {}),
           values: s.values && typeof s.values === "object" ? s.values : {},

@@ -2,22 +2,27 @@
 // localStorage stays the working copy (the app keeps working offline); the app's
 // own /api/sync (Vercel + Redis) holds a shared copy so the same data can be read
 // and edited from other devices and from the PC tools. Access needs the 合言葉
-// (SYNC_SECRET). Merging is per template: whichever side touched it last (_mtime)
-// wins, and deletions are remembered as tombstones so they do not come back.
+// (SYNC_SECRET). Merging is per 一時保存 against the copy both sides last agreed on
+// (see sync-merge.js); deletions are remembered as tombstones so they do not come back.
 //
-// Loaded after app.js, so it shares that script's globals (templates, render,
-// STORAGE_KEY, autoSavePendingId, showToast, migrateTemplate).
+// Loaded after sync-merge.js and app.js, so it shares that script's globals (templates,
+// render, STORAGE_KEY, autoSavePendingId, showToast, migrateTemplate, activeSavedInput,
+// applySavedInput).
 
 const SYNC_KEY = "templateCopier.sync.v2";
+const SYNC_BASE_KEY = "templateCopier.sync.base.v1"; // what this device and the server last agreed on
 const SYNC_OLD_KEY = "templateCopier.sync.v1"; // GitHub sync (until ver1.13)
 const SYNC_URL = "/api/sync";
-const TOMBSTONE_TTL = 90 * 24 * 60 * 60 * 1000;
 
 const TemplateSync = (() => {
   /** @type {{secret:string,version:number|null,deleted:Object<string,number>,dirty:boolean,lastSyncedAt:number|null,lastError:string|null}} */
   let state = loadState();
   /** id -> JSON of the template as last written, to spot which ones changed. */
   let snapshot = new Map();
+  /** template id -> ids of its 一時保存 as last written, to spot which ones were deleted. */
+  let entryIds = new Map();
+  /** @type {{templates:Object[],deleted:Object<string,number>}|null} */
+  let base = null;
   let syncing = false;
   let again = false;
   let saveSeq = 0;
@@ -50,6 +55,26 @@ const TemplateSync = (() => {
 
   function takeSnapshot() {
     snapshot = new Map(templates.map((t) => [t.id, contentKey(t)]));
+    entryIds = new Map(templates.map((t) => [t.id, t.savedInputs.map((s) => s.id)]));
+  }
+
+  function loadBase() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SYNC_BASE_KEY) || "null");
+      if (saved && Array.isArray(saved.templates)) return saved;
+    } catch { /* unreadable: carry on without one */ }
+    // First run after updating: with nothing unsent, what is here is what was synced.
+    return state.version !== null && !state.dirty ? copy({ templates, deleted: state.deleted }) : null;
+  }
+
+  function copy(data) {
+    return JSON.parse(JSON.stringify({ templates: data.templates, deleted: data.deleted }));
+  }
+
+  function setBase(data) {
+    base = data && copy(data);
+    if (base) localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(base));
+    else localStorage.removeItem(SYNC_BASE_KEY);
   }
 
   /** Called from saveTemplates() before it writes: stamp what changed, remember what went. */
@@ -61,11 +86,15 @@ const TemplateSync = (() => {
       const key = contentKey(t);
       if (snapshot.get(t.id) !== key || typeof t._mtime !== "number") t._mtime = now;
       snapshot.set(t.id, key);
+      const ids = t.savedInputs.map((s) => s.id);
+      for (const id of entryIds.get(t.id) || []) if (!ids.includes(id)) state.deleted[id] = now;
+      entryIds.set(t.id, ids);
     }
     for (const id of [...snapshot.keys()]) {
       if (!seen.has(id)) {
         state.deleted[id] = now;
         snapshot.delete(id);
+        entryIds.delete(id);
       }
     }
   }
@@ -128,26 +157,6 @@ const TemplateSync = (() => {
     };
   }
 
-  function merge(local, remote) {
-    const now = Date.now();
-    const deleted = {};
-    for (const src of [local.deleted, remote.deleted]) {
-      for (const [id, ts] of Object.entries(src)) {
-        if (now - ts < TOMBSTONE_TTL) deleted[id] = Math.max(deleted[id] || 0, ts);
-      }
-    }
-    const remoteById = new Map(remote.templates.map((t) => [t.id, t]));
-    const localIds = new Set(local.templates.map((t) => t.id));
-    const out = [];
-    const pick = (a, b) => (!b ? a : !a ? b : (b._mtime || 0) > (a._mtime || 0) ? b : a);
-    for (const t of local.templates) out.push(pick(t, remoteById.get(t.id)));
-    for (const t of remote.templates) if (!localIds.has(t.id)) out.push(t);
-    return {
-      templates: out.filter((t) => !(deleted[t.id] >= (t._mtime || 0))),
-      deleted,
-    };
-  }
-
   function toPayload(data) {
     return { schema: 1, templates: data.templates, deleted: data.deleted };
   }
@@ -173,22 +182,35 @@ const TemplateSync = (() => {
 
         const remote = res.data ? normalize(res.data) : { templates: [], deleted: {} };
         if (saveSeq !== seqAtStart || busy()) { again = true; break; }
-        const merged = merge({ templates, deleted: state.deleted }, remote);
+        const merged = copy(SyncMerge.merge(base, { templates, deleted: state.deleted }, remote));
+        const changed = !res.data || SyncMerge.stable(copy(remote)) !== SyncMerge.stable(merged);
 
         if (JSON.stringify(merged.templates) !== JSON.stringify(templates)) {
           templates = merged.templates;
           takeSnapshot();
           localStorage.setItem(STORAGE_KEY, JSON.stringify(templates));
+          // The card being edited holds its own copy of the entry; left stale, its next
+          // auto-save would undo what just arrived.
+          for (const t of templates) {
+            const snap = activeSavedInput(t);
+            if (snap) applySavedInput(t, snap);
+          }
           render();
         }
-        state.deleted = merged.deleted;
+        state.deleted = { ...merged.deleted };
+        // Everything the server had is now in here too. Written after the templates, so
+        // a crash in between leaves an older base, never one ahead of the data.
+        if (res.data) setBase(remote);
+        if (changed) state.dirty = true;
 
         let newVersion = remoteVersion;
-        if (!res.data || JSON.stringify(toPayload(remote)) !== JSON.stringify(toPayload(merged))) {
-          const put = await api("PUT", { baseVersion: remoteVersion, data: toPayload(merged) });
+        if (changed) {
+          const sent = copy(merged);
+          const put = await api("PUT", { baseVersion: remoteVersion, data: toPayload(sent), merge: 2 });
           // Someone else wrote in between: start over from their version.
           if (put.status === 409) continue;
           newVersion = put.version;
+          setBase(sent);
         }
         state.version = newVersion;
         if (saveSeq === seqAtStart) state.dirty = false;
@@ -207,7 +229,7 @@ const TemplateSync = (() => {
   }
 
   function configure(secret) {
-    if (secret !== state.secret) { state.version = null; state.dirty = true; }
+    if (secret !== state.secret) { state.version = null; state.dirty = true; setBase(null); }
     state.secret = secret;
     state.lastError = null;
     saveState();
@@ -227,6 +249,7 @@ const TemplateSync = (() => {
     if (typeof t._mtime !== "number") t._mtime = t.updatedAt || t.createdAt || 0;
   }
   takeSnapshot();
+  base = loadBase();
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") sync();
