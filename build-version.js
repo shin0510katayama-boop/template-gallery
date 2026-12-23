@@ -17,7 +17,7 @@ for (const file of [
 // HTMLとmanifestで参照する画像・スタイル・スクリプトの版をそろえる。
 function versionUrls(text) {
   return text.replace(
-    /\b(icons\/icon-\d+\.png|manifest\.json|style\.css|version\.js|app\.js|sync-merge\.js|frame-vault\.js|sync\.js)\?v=[\w.-]+/g,
+    /\b(icons\/icon-\d+\.png|manifest\.json|style\.css|version\.js|app\.js|sync-merge\.js|frame-vault\.js|roster\.js|sync\.js)\?v=[\w.-]+/g,
     (_, url) => `${url}?v=${version}`
   );
 }

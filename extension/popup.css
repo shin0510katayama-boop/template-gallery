@@ -1,0 +1,12 @@
+body { width: 300px; margin: 0; padding: 16px; font: 14px/1.6 system-ui, sans-serif; color: #14284f; background: #fff; }
+h1 { margin: 0 0 4px; font-size: 16px; }
+p, ul { margin: 0 0 10px; }
+ul { padding-left: 18px; }
+section, details, #switch { margin-top: 12px; padding-top: 12px; border-top: 1px solid #d5dbe6; }
+button { padding: 6px 14px; font: inherit; color: #14284f; background: #fff; border: 1px solid #14284f; border-radius: 6px; cursor: pointer; }
+#run, #yes { color: #fff; background: #14284f; }
+button:disabled { opacity: .4; cursor: default; }
+table { border-collapse: collapse; }
+th, td { padding: 2px 14px 2px 0; text-align: left; font-weight: normal; }
+.failed { color: #c62828; }
+#history { max-height: 180px; overflow: auto; margin-top: 8px; font-size: 13px; }

@@ -293,6 +293,43 @@ const TemplateSync = (() => {
     return done.frames;
   }
 
+  // ---- 名簿の取り込み ----
+  /**
+   * Called by the Chrome extension (extension/background.js) in this page. It hands over
+   * what it read from Comiru; the 鍵 and everything written stay here, and only counts go
+   * back. With `live` off nothing is changed. `fail` is why Comiru could not be read.
+   * @param {{date:string, rows?:Object[], live:boolean, fail?:string}} read
+   */
+  async function importRoster({ date, rows, live, fail }) {
+    if (!state.secret) return { ok: false, code: "app_no_secret" };
+    if (busy()) return { ok: false, code: "app_busy" };
+    const from = Date.now();
+    // Compared with, and added to, the latest state rather than whatever was left here.
+    try { await settle(); } catch (e) { return { ok: false, code: "app_sync", detail: e.message }; }
+    if (busy() || !(state.lastSyncedAt >= from)) return { ok: false, code: "app_busy" };
+    if (live && state.mode !== "vault") return { ok: false, code: "app_not_encrypted" };
+    const t = Roster.target(templates);
+    if (!t) return { ok: false, code: "app_no_template" };
+    if (date !== FrameVault.today()) return { ok: false, code: "date_mismatch" };
+    const before = t.imported || {};
+    if (fail) {
+      if (live) t.imported = { at: Date.now(), ok: false, reason: String(fail), okAt: before.okAt || null };
+    } else if (!Roster.valid(rows)) {
+      return { ok: false, code: "unreadable_row" };
+    }
+    const found = fail ? {} : Roster.plan(t, { date, rows }, state.deleted);
+    if (live) {
+      if (!fail) {
+        t.savedInputs = found.entries;
+        t.imported = { at: Date.now(), ok: true, count: rows.length, okAt: Date.now() };
+      }
+      saveTemplates();
+      render();
+      try { await settle(); } catch (e) { return { ok: false, code: "app_sync", detail: e.message }; }
+    }
+    return { ok: true, counts: found.counts, byKoma: found.byKoma };
+  }
+
   async function copies() {
     return (await (await openVault()).read()).days.slice().reverse();
   }
@@ -452,6 +489,7 @@ const TemplateSync = (() => {
     setKey,
     encrypt,
     replaceKey,
+    importRoster,
     copies,
     compareWith,
     restore,
@@ -460,6 +498,7 @@ const TemplateSync = (() => {
     // With the 鍵 lost nothing can be sent; making a new one is the way out.
     get canReplaceKey() { return !!state.lost || !unsent(); },
     get syncing() { return syncing; },
+    get busy() { return busy(); },
     onChange(fn) { listeners.add(fn); },
   };
 })();
@@ -472,6 +511,7 @@ const TemplateSync = (() => {
   const secretField = document.getElementById("sync-secret");
   const status = document.getElementById("sync-status");
   const btnDisconnect = document.getElementById("btn-sync-disconnect");
+  const $ = (id) => document.getElementById(id);
 
   function statusText() {
     const s = TemplateSync.state;
@@ -486,10 +526,20 @@ const TemplateSync = (() => {
     return "未同期";
   }
 
+  /** When the 名簿 was last read from Comiru, and why not if that failed. */
+  function rosterText(r) {
+    const when = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    if (r.ok) return `名簿：${when(r.at)} に取り込み（${r.count}件）`;
+    return `名簿：取り込み失敗（${when(r.at)}）。${r.reason}${r.okAt ? `。最後の成功は ${when(r.okAt)}` : ""}`;
+  }
+
   function refresh() {
     const s = TemplateSync.state;
-    btn.dataset.state = !s.secret ? "off" : s.lastError ? "error" : "on";
+    const roster = Roster.target(templates)?.imported;
+    btn.dataset.state = !s.secret ? "off" : s.lastError || (roster && !roster.ok) ? "error" : "on";
     status.textContent = statusText();
+    $("roster-status").hidden = !roster;
+    $("roster-status").textContent = roster ? rosterText(roster) : "";
     btnDisconnect.hidden = !s.secret;
     refreshKey();
   }
@@ -520,7 +570,6 @@ const TemplateSync = (() => {
 
   // ---- 鍵と控え ----
   // Kept to what is needed to register a 鍵 and bring entries back.
-  const $ = (id) => document.getElementById(id);
   const keyDialog = $("key-dialog");
   const restoreDialog = $("restore-dialog");
   let afterKeyNoted = null;

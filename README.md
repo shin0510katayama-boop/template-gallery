@@ -18,6 +18,8 @@
 
 「同期」の中の「鍵」で、サーバーには読めない形（暗号化）の保存に切り替えられます。切り替えの手順、鍵をなくしたとき、戻し方は [docs/encrypted-storage.md](docs/encrypted-storage.md) を参照。授業日が過ぎた枠は「過去」にまとまります。
 
+PCのChromeに入れる拡張機能（`extension/`）で、Comiruの「本日の担当生徒一覧」から今日の枠を用意できます。入れ方と動きは [docs/comiru-extension.md](docs/comiru-extension.md) を参照。
+
 ### サーバー側の設定（Vercel）
 
 - Storage → Upstash for Redis を作ってこのプロジェクトに接続（`KV_REST_API_URL` / `KV_REST_API_TOKEN` が入る）
@@ -42,7 +44,7 @@ node tools/sync-cli.mjs push      # 変更に印を付け、スマホ側の変�
 npm test
 ```
 
-架空のデータと手元の仮サーバーだけを使い、本番の `/api/sync` には触れません。
+架空のデータと手元の仮サーバーだけを使い、本番の `/api/sync` には触れません。拡張機能を本物のChromiumで通しで動かす試験は `test/browser/extension.mjs`（playwrightが別に要る。使い方はファイルの先頭）。
 
 ## ローカルで確認する場合
 

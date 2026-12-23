@@ -34,15 +34,15 @@ const UNGROUPED = "";
 /** Entries whose 授業日 is over or that are already in Comiru, whatever their group. Starts folded, unlike the others. */
 const PAST_GROUP = "__past__";
 const isGroupOpen = (key) => collapsedSavedGroups.has(key) === key.endsWith(`:${PAST_GROUP}`);
-const bucketOf = (s) => (FrameVault.inPast(s) ? PAST_GROUP : (s.group || "").trim());
+const bucketOf = (s, t) => (FrameVault.inPast(s) || (t && Roster.isHidden(t, s)) ? PAST_GROUP : (s.group || "").trim());
 /** 「すべて選択」 must not reach entries that are folded away in 過去. */
-const selectableInputs = (t) => t.savedInputs.filter((s) => !FrameVault.inPast(s) || isGroupOpen(`${t.id}:${PAST_GROUP}`));
+const selectableInputs = (t) => t.savedInputs.filter((s) => bucketOf(s, t) !== PAST_GROUP || isGroupOpen(`${t.id}:${PAST_GROUP}`));
 
 /** Saved inputs bucketed by group, groups in natural order (4講 < 5講 < 10講), then ungrouped, then past. */
-function groupedSavedInputs(list) {
+function groupedSavedInputs(list, t) {
   const buckets = new Map();
   for (const s of list) {
-    const g = bucketOf(s);
+    const g = bucketOf(s, t);
     if (!buckets.has(g)) buckets.set(g, []);
     buckets.get(g).push(s);
   }
@@ -499,6 +499,7 @@ function render() {
           <span class="saved-input-name">${escapeHtml(s.name)}</span>
           ${isEditing ? `<span class="saved-input-badge">編集中</span>` : ""}
           ${FrameVault.isDone(s) && !isEditing ? `<span class="saved-input-badge">転記済み</span>` : ""}
+          ${Roster.isGone(s) ? `<span class="saved-input-badge">担当から外れました</span>` : ""}
           <span class="saved-input-date">${formatSavedAt(s.savedAt)}</span>
           ${selecting ? "" : `
           <div class="saved-input-actions">
@@ -514,12 +515,12 @@ function render() {
 
     // Cards whose saved inputs carry no group keep the plain flat list; headings
     // only appear once something is actually grouped.
-    const usesGroups = t.savedInputs.some((s) => bucketOf(s));
+    const usesGroups = t.savedInputs.some((s) => bucketOf(s, t));
     let savedInputsHtml = "";
     if (sortedSavedInputs.length > 0 && !usesGroups) {
       savedInputsHtml = `<ul class="saved-inputs-list">${sortedSavedInputs.map(savedItemHtml).join("")}</ul>`;
     } else if (sortedSavedInputs.length > 0) {
-      savedInputsHtml = groupedSavedInputs(sortedSavedInputs).map(([g, items]) => {
+      savedInputsHtml = groupedSavedInputs(sortedSavedInputs, t).map(([g, items]) => {
         const key = `${t.id}:${g}`;
         const hasEditing = !!editingSnap && items.some((s) => s.id === editingSnap.id);
         const open = isGroupOpen(key) || hasEditing;
@@ -1560,6 +1561,7 @@ document.getElementById("import-file").addEventListener("change", async (e) => {
           ...(typeof s.group === "string" && s.group.trim() ? { group: s.group.trim() } : {}),
           ...(typeof s.date === "string" ? { date: s.date } : {}),
           ...(s.done && typeof s.done === "object" ? { done: s.done } : {}),
+          ...(s.lesson && typeof s.lesson === "object" ? { lesson: s.lesson } : {}),
           values: s.values && typeof s.values === "object" ? s.values : {},
           selections: s.selections && typeof s.selections === "object" ? s.selections : {},
           savedAt: s.savedAt || Date.now(),
