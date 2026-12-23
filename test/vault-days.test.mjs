@@ -71,7 +71,8 @@ test("前日の枠：転記済みは過去へ移り30日後に消え、未転記
   assert.deepEqual(today.map((s) => [s.name, s.date]), [[NAMES[0], day()], [NAMES[1], day()]]);
   // The job no longer sees what it finished with, and still sees the rest.
   await pc.pull();
-  assert.deepEqual((await pc.render()).map((x) => x.text.slice(0, 5)), ["未転記の文", "良", "良"]);
+  assert.deepEqual((await pc.render()).map((x) => x.text), ["良", "良"]);
+  assert.deepEqual((await pc.render("--date", day(-1))).map((x) => x.text.slice(0, 5)), ["未転記の文"]);
   assert.match(await pc.push(), /no changes/);
 
   w.laterDays(29); // 30 days after the lesson: still there

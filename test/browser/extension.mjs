@@ -150,6 +150,25 @@ try {
   step("アプリで打っている間は待つ", got);
   await phone.click("#settings [data-act=back]");
 
+  // 変換の途中で裏に回す：途中の文が送られ、変換はそのまま続けられる。
+  await phone.click(".row");
+  await phone.locator(".fill").first().fill("");
+  await phone.locator(".fill").first().focus();
+  const ime = await ctx.newCDPSession(phone);
+  await ime.send("Input.imeSetComposition", { text: "へんかん", selectionStart: 4, selectionEnd: 4 });
+  const hide = (hidden) => phone.evaluate((x) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (x ? "hidden" : "visible") }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
+  await phone.evaluate(() => { window.ended = 0; document.activeElement.addEventListener("compositionend", () => { window.ended++; }); });
+  await hide(true);
+  for (let i = 0; !JSON.stringify(await held()).includes("へんかん"); i++) { assert.ok(i < 50, "変換の途中の文が届かない"); await phone.waitForTimeout(100); }
+  assert.equal(await phone.evaluate(() => window.ended), 0);
+  await hide(false);
+  await ime.send("Input.insertText", { text: "変換" });
+  assert.equal(await phone.locator(".fill").first().inputValue(), "変換");
+  await phone.locator(".fill").first().fill("入力済みの文");
+  await phone.locator(".fill").first().blur();
+  await phone.click("#screen [data-act=back]");
+  step("変換の途中で裏に回しても、文は届き、変換は続けられる");
+
   mode = "list";
   list = [];
   got = await read();

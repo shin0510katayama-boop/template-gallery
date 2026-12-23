@@ -106,15 +106,17 @@ export async function world(t, { server = "now", saved = [], deleted = {} } = {}
 function phone(url, version, store = {}) {
   let templatesOnLoad = JSON.parse(store["templateCopier.templates.v1"] || "[]");
   store["templateCopier.sync.v2"] ??= JSON.stringify({ secret: SECRET, version: null, deleted: {}, dirty: false });
-  const flags = { focused: false, online: true, retries: false };
+  const flags = { focused: false, online: true, retries: false, hidden: false };
+  const heard = {}; // what the page listens for, so a test can close or hide the app
+  const listen = (type, fn) => { (heard[type] ||= []).push(fn); };
   const c = vm.createContext({
     console, TextEncoder, TextDecoder, URLSearchParams, btoa, atob, now: () => Date.now(), clearTimeout, navigator: { onLine: true }, crypto,
     // The wait after a failed sync (30s) stays as it is unless a test asks for it, so that it
     // neither gets in the way nor keeps the tests from ending.
     setTimeout: (fn, ms) => (ms < 30e3 || flags.retries ? setTimeout(fn, ms / 50) : setTimeout(fn, ms).unref()),
-    window: { addEventListener() {} },
+    window: { addEventListener: listen },
     document: {
-      querySelector: () => null, addEventListener() {}, visibilityState: "visible",
+      querySelector: () => null, addEventListener: listen, get visibilityState() { return flags.hidden ? "hidden" : "visible"; },
       get activeElement() { return flags.focused ? { matches: () => true, closest: () => null } : null; },
     },
     localStorage: {
@@ -132,7 +134,8 @@ function phone(url, version, store = {}) {
     let templates = ${JSON.stringify(templatesOnLoad)};
     let autoSavePendingId = null;
     const selections = new Map(), fieldValues = new Map(), editingSavedInput = new Map();
-    function render() {}
+    let drawn = 0;
+    function render() { drawn++; }
     function migrateTemplate(t) { return t; }
     function saveTemplates() {
       TemplateSync.stamp(); localStorage.setItem(STORAGE_KEY, JSON.stringify(templates)); TemplateSync.afterSave();
@@ -141,6 +144,7 @@ function phone(url, version, store = {}) {
     ${read(FILES[version].sync).split(/\/\/ ---- (?:同期ダイアログ|設定の画面) ----/)[0]}
     globalThis.api = {
       T: () => templates[0],
+      drawn: () => drawn,
       sync: TemplateSync,
       rules: typeof Report === "undefined" ? {} : Report.RULES,
       find: (name) => templates[0].savedInputs.find((s) => s.name === name),
@@ -158,6 +162,9 @@ function phone(url, version, store = {}) {
     open: (n) => a.open(n), leave: () => a.leave(),
     type: (n, text, field = "f1") => { a.open(n); a.write(field, text); },
     write: (text, field = "f1") => a.write(field, text),
+    /** Put in the background, or brought back. */
+    hide(hidden = true) { flags.hidden = hidden; for (const fn of heard.visibilitychange || []) fn(); },
+    drawn: () => a.drawn(),
     choose: (slot, option) => a.choose(slot, option), find: (n) => a.find(n),
     remove: (n) => a.remove(n), rename: (n, to) => a.rename(n, to), add: (e) => a.add(e),
     frames: () => Object.fromEntries((a.T()?.savedInputs || []).map((s) => [s.name, s.values.f1])),
@@ -190,7 +197,9 @@ function pc(url, version, dir) {
     pull: () => node(FILES[version].cli, ["pull", "--dir", dir]),
     push: () => node(FILES[version].cli, ["push", "--dir", dir]),
     add: (...args) => node("tools/add-saved-inputs.mjs", ["指導報告書", ...args]),
-    render: async () => JSON.parse(await node("tools/render-saved-inputs.mjs", ["指導報告書"])),
+    render: async (...args) => JSON.parse(await node("tools/render-saved-inputs.mjs", ["指導報告書", ...args])),
+    /** What render says besides its output. */
+    notice: async (...args) => (await run(process.execPath, ["--import", SHIFT_CLOCK, path.join(ROOT, "tools/render-saved-inputs.mjs"), "指導報告書", ...args], { env: { ...env, TEST_SHIFT: String(shift) }, cwd: dir })).stderr,
     edit(fn) { const d = JSON.parse(fs.readFileSync(file, "utf8")); fn(d.templates[0], d); fs.writeFileSync(file, JSON.stringify(d)); },
     remove(...names) { this.edit((t) => { t.savedInputs = t.savedInputs.filter((s) => !names.includes(s.name)); }); },
   };

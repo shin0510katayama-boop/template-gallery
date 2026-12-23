@@ -163,6 +163,17 @@ try {
   await page.tap("[data-option=p2]");
   assert.equal(await text("#entry-status"), "入力中");
   assert.match(await text(".sheet"), /ポイントの内容/);
+  // Closed with the keyboard still up: sent, and the field left as it was.
+  const hide = (hidden) => page.evaluate((x) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (x ? "hidden" : "visible") }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
+  await field("tip").tap();
+  await page.keyboard.type("閉じる前");
+  await field("tip").evaluate((el) => { window.fieldBefore = el; });
+  await hide(true);
+  const onServer = () => JSON.parse(w.redis.d).templates[0].savedInputs.find((s) => s.id === "d").values.tip;
+  await until(() => onServer() === "閉じる前", "閉じるときに送られない");
+  await hide(false);
+  assert.equal(await page.evaluate(() => document.activeElement === window.fieldBefore), true);
+  await field("tip").fill("");
   // The keyboard comes up over the lowest field: it has to stay in sight, also while it grows.
   const inSight = () => page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [r.top >= 0, r.bottom <= visualViewport.height, r.height]; });
   await field("tip").tap();
@@ -221,6 +232,7 @@ try {
   await page.waitForSelector(".head");
   assert.deepEqual(await page.locator(".row").evaluateAll((els) => els.map((x) => `${x.querySelector(".row-name").innerText} ${x.querySelector(".mark").innerText}`)),
     ["架空 モモ 転記済", "架空 レン 転記済", "架空 リク 未転記", "架空 ナギ 未記入"]);
+  assert.match(await text("#screen .note"), /自動では消えません/);
   await check("10-過去");
   await page.click("[data-open=d]");
   await page.tap("[data-option=q3]");
@@ -286,6 +298,11 @@ try {
   await check("16-設定（暗号化した後）", true);
   await page.click("#settings [data-act=back]");
   assert.match(await text("#sync-strip"), /名簿を取り込めませんでした/);
+  await page.click(".top [data-go=past]");
+  await page.waitForSelector("#screen .note");
+  assert.match(await text("#screen .note"), /30日で消えます/);
+  await page.click("#screen [data-act=back]");
+  await page.waitForSelector(".top");
   await page.click("[data-go=settings]");
   await page.click("#btn-template");
   await check("17-ひな形の文面");

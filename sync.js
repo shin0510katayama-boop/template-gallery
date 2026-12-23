@@ -40,6 +40,8 @@ const TemplateSync = (() => {
   let pushTimer = null;
   let retryTimer = null;
   let failTimer = null;
+  /** Newer data arrived while a field had the focus, and the screen has yet to show it. */
+  let undrawn = false;
   const listeners = new Set();
 
   function loadState() {
@@ -131,11 +133,20 @@ const TemplateSync = (() => {
     pushTimer = setTimeout(() => { pushTimer = null; sync(); }, 1500);
   }
 
+  /** The app is being closed or put in the background. */
+  let leaving = false;
+  const away = () => leaving || document.visibilityState === "hidden";
+
   // Replacing `templates` under an open dialog, a pending auto-save or a focused
   // input would throw away what is being typed, so wait for a quiet moment.
-  function busy() {
-    if (document.querySelector("dialog[open]")) return true;
-    if (typeof autoSavePendingId !== "undefined" && autoSavePendingId) return true;
+  const busy = () => unsettled() || typing();
+  function unsettled() {
+    return !!document.querySelector("dialog[open]") || (typeof autoSavePendingId !== "undefined" && !!autoSavePendingId);
+  }
+  // Someone who closes the app with the keyboard still up is not going to leave the field
+  // first. What is on screen is then left alone (see `undrawn`), so it is safe to sync.
+  const mustWait = () => unsettled() || (typing() && !away());
+  function typing() {
     const el = document.activeElement;
     if (!el || !el.matches("input, textarea, select")) return false;
     // Focus can linger on an input inside a dialog that has already closed.
@@ -159,8 +170,15 @@ const TemplateSync = (() => {
     return e.status === 401 || ["need_key", "bad_code", "incomplete", "cannot_decrypt", "old_server"].includes(e.code);
   }
 
+  /** Like fetch, but a request sent while leaving may outlive the page. Browsers allow
+   * that for small ones only. */
+  function request(url, options) {
+    const small = !options.body || new TextEncoder().encode(options.body).length < 60000;
+    return fetch(url, away() && small ? { ...options, keepalive: true } : options);
+  }
+
   async function api(method, body) {
-    const res = await fetch(SYNC_URL, {
+    const res = await request(SYNC_URL, {
       method,
       cache: "no-store",
       headers: {
@@ -186,7 +204,7 @@ const TemplateSync = (() => {
     const code = keyCode();
     if (!code) throw Object.assign(new Error("need_key"), { code: "need_key" });
     if (!vault || vault.code !== code) {
-      vault = { code, client: await FrameVault.connect({ code, url: VAULT_URL, fetch: (...a) => fetch(...a) }) };
+      vault = { code, client: await FrameVault.connect({ code, url: VAULT_URL, fetch: request }) };
     }
     return vault.client;
   }
@@ -388,7 +406,9 @@ const TemplateSync = (() => {
   async function sync() {
     if (!state.secret) return;
     if (syncing) { again = true; return; }
-    if (busy()) { retryLater(); return; }
+    if (mustWait()) { retryLater(); return; }
+    if (undrawn && !typing()) { undrawn = false; render(); }
+    const left = away();
     syncing = true;
     clearTimeout(failTimer);
     failTimer = null;
@@ -411,7 +431,7 @@ const TemplateSync = (() => {
         // The last write did arrive, only its reply was lost: compare against that write,
         // or text put back to what it was before it would look unchanged.
         if (base && base.sent && res.data && base.sent === await digest(remote)) setBase(remote, res.line, remoteVersion);
-        if (saveSeq !== seqAtStart || busy()) { again = true; break; }
+        if (saveSeq !== seqAtStart || mustWait()) { again = true; break; }
         let merged = SyncMerge.merge(baseFor(res), { templates, deleted: state.deleted }, remote);
         // The server cannot tell which entries are 30 days past, so the devices do it.
         if (res.vault) merged = FrameVault.expire(merged, res.today);
@@ -419,6 +439,8 @@ const TemplateSync = (() => {
         const changed = !res.data || SyncMerge.stable(copy(remote)) !== SyncMerge.stable(merged);
 
         if (JSON.stringify(merged.templates) !== JSON.stringify(templates)) {
+          // Deleted elsewhere while open here: what is typed next would have nowhere to go.
+          if (typing() && templates.some((t) => activeSavedInput(t) && !merged.templates.some((m) => m.id === t.id && m.savedInputs.some((s) => s.id === activeSavedInput(t).id)))) break;
           templates = merged.templates;
           takeSnapshot();
           localStorage.setItem(STORAGE_KEY, JSON.stringify(templates));
@@ -428,7 +450,9 @@ const TemplateSync = (() => {
             const snap = activeSavedInput(t);
             if (snap) applySavedInput(t, snap);
           }
-          render();
+          // Drawing would take the field away in the middle of a word (or a 変換).
+          if (typing()) undrawn = true;
+          else render();
         }
         state.deleted = { ...merged.deleted };
         // Everything the server had is now in here too. Written after the templates, so
@@ -457,6 +481,13 @@ const TemplateSync = (() => {
         break;
       }
     } catch (e) {
+      // Cut off by the phone putting the app to sleep: not a failure to report. The text is
+      // still here, marked as unsent, and goes out when the app is opened again.
+      if (left && typing() && !e.status && !e.code) {
+        [lost, stuck] = [!!state.lost, !!state.stuck];
+        retryAfterFailure();
+        return;
+      }
       state.lastError = describeError(e);
       lost = isLost(e);
       stuck = needsHand(e);
@@ -494,9 +525,12 @@ const TemplateSync = (() => {
   takeSnapshot();
   base = loadBase();
 
+  // app.js has written the last letters down by then: its listeners were added first.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") sync();
+    if (document.visibilityState === "visible" || state.dirty) sync();
   });
+  window.addEventListener("pagehide", () => { leaving = true; if (state.dirty) sync(); });
+  window.addEventListener("pageshow", () => { leaving = false; });
   window.addEventListener("online", () => sync());
   if (state.secret) sync();
 

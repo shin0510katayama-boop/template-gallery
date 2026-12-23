@@ -450,6 +450,9 @@ function listHtml(t) {
     </nav>`;
 }
 
+/** Old 枠 are only cleared away in the encrypted storage. */
+const expires = () => typeof TemplateSync !== "undefined" && !!TemplateSync.state.secret && TemplateSync.state.mode === "vault";
+
 function pastHtml(t) {
   const past = (t ? t.savedInputs : []).filter((s) => bucketOf(s, t) === PAST_GROUP);
   const days = new Map();
@@ -471,7 +474,7 @@ function pastHtml(t) {
     ${headHtml("一覧", "過去の分")}
     ${past.length ? "" : `<p class="empty">まだありません。</p>`}
     ${[...days].sort(([a], [b]) => b.localeCompare(a)).map(([day, items]) => dayHtml(day ? dayLabel(day) : "日付不明", "", byKoma(items), row)).join("")}
-    <p class="note">転記済みの枠と空の枠は、授業日から${FrameVault.KEEP_DAYS}日で消えます。書いてあって転記していない枠は消えません。</p>`;
+    <p class="note">${expires() ? `転記済みの枠と空の枠は、授業日から${FrameVault.KEEP_DAYS}日で消えます。書いてあって転記していない枠は消えません。` : "ここにある枠は、自動では消えません。"}</p>`;
 }
 
 function headHtml(back, title, right = "") {

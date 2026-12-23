@@ -23,7 +23,7 @@ for (const from of ["スマホ", "PC"]) {
     const w = await world(t, { saved: [...frames(), { ...entry("d", "架空 四郎", ""), selections: {} }], deleted: { old: Date.now() - 1000 } });
     const pc = w.pc("now");
     await pc.pull();
-    const before = [pc.view(), await pc.render()];
+    const before = [pc.view(), await pc.render("--date", "不明")];
     const code = await FrameVault.newKey();
     pc.setKey(code);
     if (from === "PC") assert.match(await pc.cli("migrate"), /4件/);
@@ -33,7 +33,7 @@ for (const from of ["スマホ", "PC"]) {
       assert.equal(await ph.sync.encrypt(), 4);
     }
     await pc.pull();
-    assert.deepEqual([pc.view(), await pc.render()], before);
+    assert.deepEqual([pc.view(), await pc.render("--date", "不明")], before);
     assert.equal(before[1].length, 4);
     assert.match(await pc.push(), /no changes/);
     assert.match(await pc.cli("status"), /暗号化[\s\S]*4件/);

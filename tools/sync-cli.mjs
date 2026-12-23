@@ -123,6 +123,13 @@ function unview(base, local) {
   }
 }
 
+/** 枠 added by hand since the pull get today's 授業日. Those that were there without one
+ * keep it that way: which day they belong to is not known. */
+function dateAdded(base, local) {
+  const known = new Set(base.templates.flatMap((t) => (t.savedInputs || []).map((s) => s.id)));
+  for (const t of local.templates) for (const s of t.savedInputs || []) if (!known.has(s.id) && !s.date) s.date = FrameVault.today();
+}
+
 /** Encrypted storage only: a written entry from an earlier day is removed from
  * templates.json once it is in Comiru, so it goes to 過去 as 転記済み, not away. */
 function keepAsDone(base, local) {
@@ -130,7 +137,6 @@ function keepAsDone(base, local) {
     const before = base.templates.find((x) => x.id === t.id)?.savedInputs || [];
     const known = new Set(before.map((s) => s.id));
     const mine = t.savedInputs || [];
-    for (const s of mine) if (!known.has(s.id) && !s.date) s.date = FrameVault.today();
     const byId = new Map(mine.map((s) => [s.id, s]));
     const done = (s) => !SyncMerge.isBlank(t, s) && (!FrameVault.dateOf(s) || FrameVault.isPast(s));
     t.savedInputs = [
@@ -178,6 +184,7 @@ async function push() {
   if (odd) fail(`足した枠のうち${odd}件の授業日 (date) が YYYY-MM-DD の形ではありません。何も書き込んでいません`);
   let remote = await readRemote();
   unview(base.data, local);
+  dateAdded(base.data, local);
   if (remote.encrypted) keepAsDone(base.data, local);
 
   // Stamp what changed since the pull, and record what was removed.
