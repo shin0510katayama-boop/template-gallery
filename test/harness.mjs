@@ -34,7 +34,7 @@ const FILES = {
 
 const V116 = "test/legacy/1.16.0";
 FILES["1.16"] = { api: `${V116}/api/sync.js`, sync: `${V116}/sync.js`, app: `${V116}/app-saved-inputs.js`, cli: `${V116}/tools/sync-cli.mjs`, libs: [`${V116}/sync-merge.js`] };
-FILES.now.libs = ["sync-merge.js", "frame-vault.js"];
+FILES.now.libs = ["sync-merge.js", "frame-vault.js", "roster.js"];
 
 export const TEMPLATE = "T";
 export const entry = (id, name, group, text = "", savedAt = Date.now() - 7200e3) => ({

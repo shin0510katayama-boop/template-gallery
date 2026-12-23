@@ -56,12 +56,12 @@
     return stable(meta);
   };
   const shellKey = (t) => {
-    const { savedInputs, _mtime, ...shell } = t;
+    const { savedInputs, _mtime, imported, ...shell } = t;
     return stable(shell);
   };
   /** Same template, whatever the order of its entries and however unset values are written. */
   function sameTemplate(a, b) {
-    if (shellKey(a) !== shellKey(b) || entriesOf(a).length !== entriesOf(b).length) return false;
+    if (shellKey(a) !== shellKey(b) || stable(a.imported) !== stable(b.imported) || entriesOf(a).length !== entriesOf(b).length) return false;
     const other = byId(entriesOf(b));
     return entriesOf(a).every((e) => {
       const o = other.get(e.id);
@@ -166,6 +166,9 @@
       const localShell = lk !== rk && lk !== bk
         && (rk === bk || (b ? mtime(l) >= mtime(r) : (l.updatedAt || 0) > (r.updatedAt || 0)));
       const out = { ...(localShell ? l : r) };
+      // When Comiru was last read: news of its own, never a reason to prefer a side's 本文.
+      const read = [l, r].map((x) => x.imported).filter(Boolean).sort((x, y) => y.at - x.at)[0];
+      if (read) out.imported = read;
       const be = byId(entriesOf(b));
       const le = byId(entriesOf(l));
       const re = byId(entriesOf(r));

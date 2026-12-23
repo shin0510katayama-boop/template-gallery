@@ -1,2 +1,2 @@
-window.APP_VERSION = "1.17.0";
-window.APP_BUILT_AT = "2026-12-22T23:42:35.820Z";
+window.APP_VERSION = "1.18.0";
+window.APP_BUILT_AT = "2026-12-23T00:12:24.552Z";
