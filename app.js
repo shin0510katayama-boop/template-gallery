@@ -26,9 +26,10 @@ const fieldValues = new Map();
 const editingSavedInput = new Map();
 
 const UNGROUPED = "";
-/** 枠 whose 授業日 is over or that are already in Comiru, whatever their 講. */
+/** 枠 whose 授業日 is over, whatever their 講; and 転記済み ones, as Report.RULES has it. */
 const PAST_GROUP = "__past__";
-const bucketOf = (s, t) => (FrameVault.inPast(s) || (t && Roster.isHidden(t, s)) ? PAST_GROUP : (s.group || "").trim());
+const isOver = (s) => (Report.RULES.keepDoneToday && FrameVault.dateOf(s) ? FrameVault.isPast(s) : FrameVault.inPast(s));
+const bucketOf = (s, t) => (isOver(s) || (t && Roster.isHidden(t, s)) ? PAST_GROUP : (s.group || "").trim());
 
 /** 枠 bucketed by 講 in natural order (4講 < 5講 < 10講), then without one, then past. */
 function groupedSavedInputs(list, t) {
@@ -241,7 +242,7 @@ function persistActiveSavedInput(t, picked) {
   // Opening or leaving an entry is not an edit: it must not count as newer.
   if (!decided && SyncMerge.sameContent(t, snap, { values, selections: branchSelections })) return snap;
   // From the first letter on, choices not made yet have to stay recognisable as such.
-  if (!snap.chosen && SyncMerge.isBlank(t, snap)) snap.chosen = {};
+  if (!Report.RULES.presetChoices && !snap.chosen && SyncMerge.isBlank(t, snap)) snap.chosen = {};
   if (picked && snap.chosen) snap.chosen = { ...snap.chosen, [picked.id]: true };
   snap.values = values;
   snap.selections = branchSelections;
@@ -321,7 +322,7 @@ const currentEntry = (t) => (t && t.savedInputs.find((s) => s.id === view.id)) |
 
 function go(name, id) {
   leaveInput();
-  const next = { name, ...(id ? { id } : {}), depth: (view.depth || 0) + 1 };
+  const next = { name, ...(id ? { id } : {}), from: view.name, depth: (view.depth || 0) + 1 };
   history.replaceState({ screen: { ...view, y: window.scrollY } }, "");
   history.pushState({ screen: next }, "");
   show(next);
@@ -371,29 +372,53 @@ function dayLabel(day) {
   const [y, m, d] = day.split("-").map(Number);
   return `${m}月${d}日（${WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`;
 }
-const lessonLabel = (s) => [s.lesson?.grade, s.lesson?.subjects].filter(Boolean).join("　");
-const subLabel = (s) => [FrameVault.isPast(s) ? dayLabel(FrameVault.dateOf(s)) : "", (s.group || "").trim(), [s.lesson?.grade, s.lesson?.subjects].filter(Boolean).join(" ")].filter(Boolean).join("　");
+const komaLabel = (s) => (s.group || "").trim();
+const timeLabel = (l) => (l && l.start && l.end ? `${l.start} – ${l.end}` : "");
+
+/** Line icons, drawn on a 24px grid. */
+const ICONS = {
+  back: "m15 18-6-6 6-6", next: "m9 18 6-6-6-6", check: "M20 6 9 17l-5-5", go: "M5 12h14m-7-7 7 7-7 7",
+  history: "M3 4v6h6M3.5 9A9 9 0 1 1 4 16M12 7v5l3.5 2.5",
+  copy: "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2",
+};
+const icon = (name) => `<svg class="icon is-${name}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+
 /** ＊予習＊ is shown as 予習. */
 const optionName = (o, i) => (o.label.trim() || `選択肢${i + 1}`).replace(/^[＊*]+|[＊*]+$/g, "");
 
 // ---- 一覧と過去 ----
-/** One 枠 as a row. `mark` is what to say about it; `due` when something is left to do. */
+/** One 枠 as a row. `mark` is its state; `due` when something is left to do. */
 function rowHtml(s, mark, due) {
-  const about = lessonLabel(s);
+  const subjects = s.lesson?.subjects || "";
+  const sign = due ? `<i class="dot"></i>` : mark === "未記入" ? "" : icon("check");
   return `<button type="button" class="row" data-open="${escapeAttr(s.id)}">
-    <span class="row-main"><span class="row-name">${escapeHtml(s.name)}</span>
-      ${about ? `<span class="row-about">${escapeHtml(about)}</span>` : ""}
-      ${Roster.isGone(s) ? `<span class="row-about">担当から外れました</span>` : ""}</span>
-    <span class="mark${due ? " is-due" : ""}">${mark}</span>
+    <span class="row-main"><span class="row-name">${escapeHtml(s.name)}</span>${subjects ? `<span class="row-about">${escapeHtml(subjects)}</span>` : ""}
+      ${Roster.isGone(s) ? `<span class="row-gone">担当から外れました</span>` : ""}</span>
+    <span class="mark${due ? " is-due" : ""}"><span class="sign">${sign}</span>${mark.replace("済み", "済")}</span>${icon("next")}
   </button>`;
 }
 function komaHtml(group, items, row) {
-  const at = items.map((s) => s.lesson).find((l) => l && l.start && l.end);
-  return `<section class="koma">
-    <div class="koma-head"><h2>${escapeHtml(group || "講なし")}</h2>${at ? `<p>${escapeHtml(`${at.start}〜${at.end}`)}</p>` : ""}</div>
+  const at = items.map((s) => s.lesson).find((l) => timeLabel(l));
+  return `<section class="koma"${at ? ` data-from="${escapeAttr(at.start)}" data-to="${escapeAttr(at.end)}"` : ""}>
+    <div class="koma-head"><h3>${escapeHtml(group)}</h3>${at ? `<p>${escapeHtml(timeLabel(at))}</p>` : ""}</div>
     <div class="koma-rows">${items.map(row).join("")}</div>
   </section>`;
 }
+/** A day's table: its heading, the column names and one block per 講. */
+function dayHtml(label, about, groups, row) {
+  return `<section class="day"><header class="day-head"><h2>${label}</h2>${about ? `<p>${about}</p>` : ""}</header>
+    ${groups.length ? `<div class="columns" aria-hidden="true"><span>講・時間</span><span>生徒</span><span>報告書</span></div>` : ""}
+    ${groups.map(([g, list]) => komaHtml(g, list, row)).join("")}</section>`;
+}
+/** The 講 going on now, on today's table only. */
+function markNow() {
+  const now = new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);
+  for (const el of screenEl.querySelectorAll(".is-today .koma")) {
+    const { from = "", to = "" } = el.dataset;
+    el.classList.toggle("is-now", !!from && from.padStart(5, "0") <= now && now <= to.padStart(5, "0"));
+  }
+}
+setInterval(() => { if (view.name === "list") markNow(); }, 20e3);
 
 function listHtml(t) {
   const today = FrameVault.today();
@@ -405,25 +430,22 @@ function listHtml(t) {
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(s);
   }
-  // Today counts everyone on the list, also those already transcribed and moved to 過去.
+  // Everyone on today's list counts, also those already transcribed.
   const all = (t ? t.savedInputs : []).filter((s) => FrameVault.dateOf(s) === today && !Roster.isGone(s));
   const written = all.filter((s) => FrameVault.isDone(s) || Report.status(t, s) === "記入済み").length;
   const left = past.filter((s) => !FrameVault.isDone(s) && !SyncMerge.isBlank(t, s)).length;
-  const row = (s) => { const mark = Report.status(t, s); return rowHtml(s, mark, mark !== "記入済み"); };
-  // Today first, then days to come, and last the ones from before 枠 had a day.
-  const days = [...byDay].sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b));
-  const rows = days.map(([day, items]) => `
-    ${day === today ? "" : `<h2 class="day">${day ? dayLabel(day) : "日付不明"}</h2>`}
-    ${groupedSavedInputs(items, t).map(([g, list]) => komaHtml(g, list, row)).join("")}`).join("");
+  const row = (s) => { const mark = FrameVault.isDone(s) ? "転記済み" : Report.status(t, s); return rowHtml(s, mark, !/済み$/.test(mark)); };
   const none = !t ? "まだひな形がありません。設定で同期するか、書き出したファイルを読み込んでください。"
     : byDay.get(today).length ? "" : all.length ? "今日の枠はすべて転記済みです。" : "今日の枠はまだありません。";
+  // Today first, then days to come, and last the ones from before 枠 had a day.
+  const days = [...byDay].sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b));
   return `
-    <header class="list-head"><h1>${dayLabel(today)}</h1>${all.length ? `<p>記入済み　${written} / ${all.length} 人</p>` : ""}</header>
-    ${none ? `<p class="empty">${none}</p>` : ""}
-    ${rows}
+    <header class="top"><h1>今日の授業</h1><button type="button" data-go="past">${icon("history")}過去の分</button></header>
+    ${days.map(([day, items]) => `<div${day === today ? ` class="is-today"` : ""}>${dayHtml(day ? dayLabel(day) : "日付不明", day === today && all.length ? `記入済　${written} / ${all.length}` : "", groupedSavedInputs(items, t), row)}
+      ${day === today && none ? `<p class="empty">${none}</p>` : ""}</div>`).join("")}
     <nav class="links">
+      ${left ? `<button type="button" class="link is-due" data-go="past"><i class="dot"></i>過去の分に未転記が${left}件</button>` : ""}
       ${t ? `<button type="button" class="link" data-act="add">枠を足す</button>` : ""}
-      <button type="button" class="link" data-go="past">過去${left ? `<span class="mark is-due">未転記 ${left}</span>` : ""}</button>
       <button type="button" class="link" data-go="settings">設定</button>
     </nav>`;
 }
@@ -442,51 +464,56 @@ function pastHtml(t) {
   };
   const byKoma = (items) => {
     const groups = new Map();
-    for (const s of items) { const g = (s.group || "").trim(); groups.set(g, [...(groups.get(g) || []), s]); }
+    for (const s of items) groups.set(komaLabel(s), [...(groups.get(komaLabel(s)) || []), s]);
     return [...groups].sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b, "ja", { numeric: true }));
   };
   return `
-    ${headHtml("時間割", "過去")}
-    <p class="note">転記済みの枠と空の枠は、授業日から${FrameVault.KEEP_DAYS}日で消えます。書いてあって転記していない枠は消えません。</p>
+    ${headHtml("一覧", "過去の分")}
     ${past.length ? "" : `<p class="empty">まだありません。</p>`}
-    ${[...days].sort(([a], [b]) => b.localeCompare(a)).map(([day, items]) => `
-      <h2 class="day">${day ? dayLabel(day) : "日付不明"}</h2>
-      ${byKoma(items).map(([g, list]) => komaHtml(g, list, row)).join("")}`).join("")}`;
+    ${[...days].sort(([a], [b]) => b.localeCompare(a)).map(([day, items]) => dayHtml(day ? dayLabel(day) : "日付不明", "", byKoma(items), row)).join("")}
+    <p class="note">転記済みの枠と空の枠は、授業日から${FrameVault.KEEP_DAYS}日で消えます。書いてあって転記していない枠は消えません。</p>`;
 }
 
-function headHtml(back, title, withSync) {
+function headHtml(back, title, right = "") {
   return `<header class="head">
-    <button type="button" class="link" data-act="back">${back}</button>
-    <h1>${escapeHtml(title)}</h1>
-    <span class="sync-label">${withSync ? syncText() : ""}</span>
+    <button type="button" data-act="back">${icon("back")}${back}</button>
+    <h1>${title}</h1>
+    <span>${escapeHtml(right)}</span>
   </header>`;
+}
+/** Whose report this is, under the header of 記入 and 完成文. */
+function personHtml(s) {
+  const notes = [FrameVault.isPast(s) ? dayLabel(FrameVault.dateOf(s)) : "", FrameVault.isDone(s) ? "転記済み" : "", Roster.isGone(s) ? "担当から外れました" : ""].filter(Boolean);
+  return `<div class="person"><h2>${escapeHtml(s.name)}</h2><span>${escapeHtml(s.lesson?.subjects || "")}</span><time>${escapeHtml(timeLabel(s.lesson))}</time>
+    ${notes.length ? `<p>${notes.join("　")}</p>` : ""}</div>`;
 }
 /** sync.js loads after this file, so there is nothing to say on the very first draw. */
 const syncText = () => (typeof syncLabel === "function" ? syncLabel() : "");
 
 // ---- 記入 ----
+/** What an empty field says; a field not listed here says nothing. */
+const HINTS = { 教材: "教材名", 単元: "単元名", 内容: "取り組んだこと", 今後の課題: "次に意識すること", ポイントの内容: "伝えたこと" };
+
 function entryHtml(t, s) {
   const rows = Report.parts(t).map((p) => {
+    const title = escapeHtml(p.title);
     if (p.slot) {
-      const name = escapeHtml(p.slot.label.trim());
-      return `<div class="choice" role="radiogroup" aria-label="${name}"><span class="label">${name}</span>
+      return `<div class="choice" role="radiogroup" aria-label="${title}"><span class="label">${title}</span>
         <div class="options">${p.slot.options.map((o, i) => `<button type="button" role="radio" class="option" data-slot="${escapeAttr(p.slot.id)}" data-option="${escapeAttr(o.id)}"><span>${escapeHtml(optionName(o, i))}</span></button>`).join("")}</div></div>`;
     }
     const f = p.field;
-    const name = escapeHtml(f.label.trim());
     const value = fieldValues.get(`${t.id}:${f.id}`) ?? Report.valueOf(s, f);
-    // The placeholder is what lets field.css tell an empty field from a filled one.
-    return `<label class="field${p.long ? " is-long" : ""}${p.switch ? " is-switched" : ""}" data-for="${escapeAttr(f.id)}">
-      <span class="label${p.switch ? " is-hidden" : ""}">${name}</span>
-      <textarea class="fill" rows="1" data-field="${escapeAttr(f.id)}" placeholder=" "${p.long ? "" : ` enterkeyhint="next"`}>${escapeHtml(value)}</textarea></label>`;
+    // The placeholder is also what lets field.css tell an empty field from a filled one.
+    return `<label class="field" data-for="${escapeAttr(f.id)}"><span class="label">${title}</span>
+      <textarea class="fill" rows="1" data-field="${escapeAttr(f.id)}" placeholder="${escapeAttr(HINTS[p.title] || " ")}">${escapeHtml(value)}</textarea></label>`;
   }).join("");
   return `
-    ${headHtml("時間割", s.name, true)}
-    <p class="sub"><span>${escapeHtml(subLabel(s))}${Roster.isGone(s) ? "　担当から外れました" : ""}</span><span id="entry-status"></span></p>
+    ${headHtml(view.from === "past" ? "過去の分" : "一覧", "指導報告書", komaLabel(s))}
+    ${personHtml(s)}
     <div class="sheet">${rows}</div>
     <footer class="foot">
-      <button type="button" class="link is-quiet" data-act="edit">名前・講を直す</button>
-      <button type="button" class="link is-main" data-go="text" id="btn-text">完成文を見る</button>
+      <button type="button" class="big" data-go="text" id="btn-text">完成文を見る${icon("go")}</button>
+      <p class="under"><button type="button" class="link" data-act="edit">名前・講を直す</button><span><span id="entry-status"></span><span class="sync-label"></span></span></p>
     </footer>`;
 }
 /** Bring choices, 状態 and what they switch on up to date without touching the fields,
@@ -495,7 +522,7 @@ function refreshEntry(t) {
   const s = currentEntry(t);
   if (!s || view.name !== "entry") return;
   const live = { ...s, ...captureCurrentState(t) };
-  if (!s.chosen && SyncMerge.isBlank(t, s)) live.chosen = {};
+  if (!Report.RULES.presetChoices && !s.chosen && SyncMerge.isBlank(t, s)) live.chosen = {};
   for (const b of screenEl.querySelectorAll(".option")) {
     const slot = t.slots.find((x) => x.id === b.dataset.slot);
     b.setAttribute("aria-checked", String(Report.isChosen(t, live, slot) && Report.optionOf(live, slot).id === b.dataset.option));
@@ -504,29 +531,24 @@ function refreshEntry(t) {
     row.hidden = !Report.isUsed(t, live, t.fields.find((f) => f.id === row.dataset.for));
   }
   const status = Report.status(t, live);
-  document.getElementById("entry-status").textContent = FrameVault.isDone(s) ? "転記済み" : status;
-  document.getElementById("btn-text").classList.toggle("is-quiet", status !== "記入済み");
+  document.getElementById("entry-status").textContent = status;
+  document.getElementById("btn-text").classList.toggle("is-unready", status !== "記入済み");
   screenEl.querySelector(".sync-label").textContent = syncText();
 }
 
 // ---- 完成文 ----
 function textHtml(t, s) {
-  const headings = new Set(t.slots.map((x) => x.label.trim()));
-  const lines = Report.text(t, s).split("\n").map((line) => {
-    const isHead = /^[◇・]/.test(line) || headings.has(line.replace(/[【】]/g, "").trim());
-    return `<p${isHead ? ` class="is-head"` : ""}>${escapeHtml(line) || "<br>"}</p>`;
-  }).join("");
+  const text = Report.text(t, s);
   const missing = Report.missing(t, s);
-  const done = FrameVault.isDone(s);
   return `
-    ${headHtml("記入に戻る", s.name, true)}
-    <p class="sub"><span>${escapeHtml(subLabel(s))}</span><span>${done ? "転記済み" : Report.status(t, s)}</span></p>
-    <h2 class="text-title">完成文</h2>
-    ${missing.length ? `<p class="note is-due">まだの欄：${escapeHtml(missing.join("、"))}</p>` : ""}
-    <div class="text">${lines}</div>
+    ${headHtml("修正", "完成文", komaLabel(s))}
+    ${personHtml(s)}
+    <p class="text-head"><span>報告書本文</span><span>${[...text.replace(/\n/g, "")].length} 字</span></p>
+    ${missing.length ? `<p class="missing"><i class="dot"></i>まだの欄：${escapeHtml(missing.join("、"))}</p>` : ""}
+    <div class="text">${escapeHtml(text)}</div>
     <footer class="foot is-fixed">
-      <button type="button" class="link" data-act="done">${done ? "転記済みを外す" : "転記済みにする"}</button>
-      <button type="button" class="link is-main" data-act="copy">全文をコピー</button>
+      <button type="button" class="big" data-act="copy">${icon("copy")}全文をコピー</button>
+      <button type="button" class="big is-second" data-act="done">${FrameVault.isDone(s) ? "転記済みを外す" : "転記済みにする"}</button>
     </footer>`;
 }
 
@@ -555,6 +577,7 @@ function render() {
     refreshEntry(t);
     screenEl.querySelectorAll(".fill").forEach(autoGrowTextarea);
   }
+  if (view.name === "list") markNow();
   if (window.scrollY !== y) window.scrollTo(0, y);
 }
 
@@ -592,7 +615,7 @@ screenEl.addEventListener("click", async (e) => {
     else Object.assign(s, FrameVault.markDone(s));
     saveTemplates();
     render();
-    showToast(undo ? "転記済みを外しました" : "転記済みにしました。「過去」に入ります");
+    showToast(undo ? "転記済みを外しました" : "転記済みにしました");
   }
 });
 
@@ -602,17 +625,44 @@ screenEl.addEventListener("input", (e) => {
   const t = reportTemplate();
   if (!t || !el.dataset.field) return;
   autoGrowTextarea(el);
+  keepInSight();
   fieldValues.set(`${t.id}:${el.dataset.field}`, el.value);
   scheduleAutoSave(t);
   refreshEntry(t);
 });
+/** 教材・単元・内容 sit inside a sentence, where a line break would only do harm. */
+function isOneLine(el) {
+  const t = reportTemplate();
+  const at = t.body.indexOf(`〔${t.fields.find((f) => f.id === el.dataset.field).label.trim()}〕`);
+  return at > 0 && t.body[at - 1] !== "\n";
+}
 // Enter goes on to the next field, except where text is written at length.
 screenEl.addEventListener("keydown", (e) => {
-  if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || !e.target.dataset.field || e.target.closest(".is-long")) return;
+  if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || !e.target.dataset.field || !isOneLine(e.target)) return;
   e.preventDefault();
   const fields = [...screenEl.querySelectorAll(".field:not([hidden]) .fill")];
   fields[fields.indexOf(e.target) + 1]?.focus();
 });
+/** Keep the field being written in above the phone's keyboard, also while it grows. The
+ * page itself does not get shorter when the keyboard opens, so room is added below. */
+function keepInSight() {
+  const seen = window.visualViewport;
+  const el = document.activeElement;
+  const typing = !!el && !!el.dataset?.field && screenEl.contains(el);
+  const hidden = seen && seen.scale < 1.05 ? window.innerHeight - seen.height : 0;
+  document.body.style.paddingBottom = typing && hidden > 100 ? `${hidden}px` : "";
+  if (!typing) return;
+  const box = el.getBoundingClientRect();
+  const top = seen ? seen.offsetTop : 0;
+  const bottom = top + (seen ? seen.height : window.innerHeight) - 16;
+  // Taller than the space left: follow the end while writing there, else leave it to the phone.
+  if (box.bottom > bottom && (box.height < bottom - top - 16 || el.selectionEnd === el.value.length)) window.scrollBy(0, box.bottom - bottom);
+  else if (box.top < top + 16 && box.height < bottom - top - 16) window.scrollBy(0, box.top - top - 16);
+}
+window.visualViewport?.addEventListener("resize", keepInSight);
+screenEl.addEventListener("focusin", () => requestAnimationFrame(keepInSight));
+screenEl.addEventListener("focusout", () => requestAnimationFrame(keepInSight));
+
 // Do not leave a half-typed edit unwritten when focus leaves the field or the page goes away.
 screenEl.addEventListener("focusout", () => flushAutoSave());
 window.addEventListener("beforeunload", flushAutoSave);

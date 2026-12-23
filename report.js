@@ -1,14 +1,21 @@
 // 報告書の決まり。What a 枠 still needs, and the text it turns into.
 // Shared by the app (script tag) and tools/render-saved-inputs.mjs.
 //
-// A choice nobody has made yet is shown as unmade, although the stored selection already
-// names the first option (sync and older versions rely on that). `entry.chosen` records
-// which choices were really made; a 枠 written before that existed has none and counts as
-// fully chosen. A blank 枠 without it has had nothing chosen.
+// How the choices start, and where a 転記済み 枠 is shown, are decided in RULES.
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./sync-merge.js"));
   else root.Report = factory(root.SyncMerge);
 })(typeof globalThis !== "undefined" ? globalThis : this, (SyncMerge) => {
+  /** 使い勝手の決めごと。変えるときはここだけ。 */
+  const RULES = {
+    // 質問・印象・ポイント start on their first option (なし・可・なし). With false they start
+    // unchosen and must be chosen before a 枠 counts as 記入済み; `entry.chosen` then records
+    // which ones were. A written 枠 without that record counts as fully chosen.
+    presetChoices: true,
+    // A 転記済み 枠 stays on 今日の授業 until its day is over. With false it goes to 過去 at once.
+    keepDoneToday: true,
+  };
+
   const BRACKET_RE = /【([^【】]*)】/g;
   const FIELD_RE = /〔([^〔〕]*)〕/g;
   const name = (x) => (x.label || "").trim();
@@ -19,6 +26,7 @@
   const valueOf = (e, field) => (e.values || {})[field.id] ?? (field.default || "");
 
   function isChosen(t, e, slot) {
+    if (RULES.presetChoices) return true;
     if (optionOf(e, slot) !== slot.options[0]) return true;
     return e.chosen ? !!e.chosen[slot.id] : !SyncMerge.isBlank(t, e);
   }
@@ -31,7 +39,11 @@
     return !slot || (isChosen(t, e, slot) && !!optionOf(e, slot).text.trim());
   }
 
-  /** Fields and choices in the order the 本文 uses them; what it no longer uses is left out. */
+  /** What a field is called on screen. One that shares its name with its switch says so. */
+  const titleOf = (t, field) => (switchOf(t, field) ? `${name(field).replace(/^授業の/, "")}の内容` : name(field));
+
+  /** What to fill in, in the order of the screen: fields, then choices, then the fields a
+   * choice switches on; each as the 本文 uses them. What it no longer uses is left out. */
   function parts(t) {
     const elsewhere = t.slots.flatMap((s) => s.options.map((o) => o.text)).join("\n");
     const place = (mark) => {
@@ -39,20 +51,16 @@
       return at >= 0 ? at : elsewhere.includes(mark) ? t.body.length : -1;
     };
     return [
-      ...t.slots.filter((s) => s.options.length).map((slot) => ({ slot, at: place(`【${name(slot)}】`) })),
-      ...t.fields.map((field) => {
-        const at = place(`〔${name(field)}〕`);
-        // Text that starts a line of its own is written at length.
-        return { field, at, long: at === 0 || t.body[at - 1] === "\n", switch: switchOf(t, field) || null };
-      }),
-    ].filter((p) => p.at >= 0).sort((a, b) => a.at - b.at);
+      ...t.slots.filter((s) => s.options.length).map((slot) => ({ slot, title: name(slot), step: 1, at: place(`【${name(slot)}】`) })),
+      ...t.fields.map((field) => ({ field, title: titleOf(t, field), step: switchOf(t, field) ? 2 : 0, at: place(`〔${name(field)}〕`) })),
+    ].filter((p) => p.at >= 0).sort((a, b) => a.step - b.step || a.at - b.at);
   }
 
   /** Names of what is still to be filled in, in order. */
   function missing(t, e) {
     return parts(t).filter((p) => (p.slot
       ? !isChosen(t, e, p.slot)
-      : isUsed(t, e, p.field) && !valueOf(e, p.field).trim())).map((p) => name(p.slot || p.field));
+      : isUsed(t, e, p.field) && !valueOf(e, p.field).trim())).map((p) => p.title);
   }
 
   /** @returns {"未記入"|"入力中"|"記入済み"} */
@@ -86,5 +94,5 @@
       .trimEnd();
   }
 
-  return { optionOf, valueOf, isChosen, isUsed, parts, missing, status, text };
+  return { RULES, optionOf, valueOf, isChosen, isUsed, parts, missing, status, text };
 });

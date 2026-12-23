@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import FrameVault from "../frame-vault.js";
+import Report from "../report.js";
 import SyncMerge from "../sync-merge.js";
 import { world, entry, report, SECRET, NAMES, TEXTS, frames, day, switched } from "./harness.mjs";
 
@@ -184,11 +185,17 @@ test("授業日のない枠も、転記済みになれば「過去」に入る",
 test("画面の一覧：転記済みは「過去」にまとまり、書き足すと元の講に戻る", () => {
   const app = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const code = app.slice(app.indexOf("const UNGROUPED"), app.indexOf("function savedGroupNames"));
-  const group = new Function("FrameVault", `${code}; return groupedSavedInputs;`)(FrameVault);
+  const group = new Function("FrameVault", "Report", `${code}; return groupedSavedInputs;`)(FrameVault, Report);
   const old = FrameVault.markDone(entry("a", NAMES[0], "5", "文"));
   const now = { ...entry("b", NAMES[0], "5"), date: day() };
   assert.deepEqual(group([old, now]).map(([g, list]) => [g, list.map((s) => s.id)]), [["5", ["b"]], ["__past__", ["a"]]]);
   assert.deepEqual(group([{ ...old, savedAt: old.savedAt + 1 }, now]).map(([g]) => g), ["5"]);
+  // 当日の枠は、転記済みになってもその日のうちは講に残る。決めごとを変えれば、すぐ「過去」へ。
+  const doneToday = FrameVault.markDone(now);
+  assert.deepEqual(group([doneToday]).map(([g]) => g), ["5"]);
+  assert.deepEqual(group([{ ...doneToday, date: day(-1) }]).map(([g]) => g), ["__past__"]);
+  Report.RULES.keepDoneToday = false;
+  try { assert.deepEqual(group([doneToday]).map(([g]) => g), ["__past__"]); } finally { Report.RULES.keepDoneToday = true; }
 });
 
 // ---- 7. 軽い問題 ----

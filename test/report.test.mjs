@@ -49,15 +49,31 @@ test("完成文：打った文字はそのまま入る（記号やかっこも�
   assert.ok(Report.text(SHELL, e).includes("過去形の$& 【質問】〔単元〕 を行いました"));
 });
 
-test("記入の順番は、文に出てくる順", () => {
-  assert.deepEqual(Report.parts(SHELL).map((p) => [p.slot ? "選ぶ" : p.long ? "長い欄" : "欄", (p.slot || p.field).label]), [
-    ["欄", "教材"], ["欄", "単元"], ["欄", "内容"], ["選ぶ", "質問"], ["長い欄", "今後の課題"], ["選ぶ", "印象"], ["選ぶ", "授業のポイント"], ["長い欄", "授業のポイント"],
-  ]);
+/** 選択を「まだ選んでいない」から始める決めごとでも動くこと。 */
+const unchosen = (fn) => async (...args) => {
+  Report.RULES.presetChoices = false;
+  try { await fn(...args); } finally { Report.RULES.presetChoices = true; }
+};
+
+test("記入の順番は、打つ欄・選ぶ所・ポイントの内容", () => {
+  assert.deepEqual(Report.parts(SHELL).map((p) => p.title), ["教材", "単元", "内容", "今後の課題", "質問", "印象", "授業のポイント", "ポイントの内容"]);
 });
-test("未記入 → 入力中 → 記入済み。選んでいないものは「まだ」と数える", () => {
+test("未記入 → 入力中 → 記入済み。選択は なし・可・なし から始まる", () => {
   const e = blank();
   assert.equal(Report.status(SHELL, e), "未記入");
-  assert.deepEqual(Report.missing(SHELL, e), ["教材", "単元", "内容", "質問", "今後の課題", "印象", "授業のポイント"]);
+  assert.deepEqual(Report.missing(SHELL, e), ["教材", "単元", "内容", "今後の課題"]);
+  assert.deepEqual(SHELL.slots.map((s) => Report.optionOf(e, s).label), ["なし", "可", "なし"]);
+  e.values.book = "例題集";
+  assert.equal(Report.status(SHELL, e), "入力中");
+  Object.assign(e.values, texts);
+  assert.equal(Report.status(SHELL, e), "記入済み");
+  e.selections.point = "p2";
+  assert.deepEqual(Report.missing(SHELL, e), ["ポイントの内容"]);
+});
+test("未記入 → 入力中 → 記入済み（選択なしから始める場合）", unchosen(() => {
+  const e = blank();
+  assert.equal(Report.status(SHELL, e), "未記入");
+  assert.deepEqual(Report.missing(SHELL, e), ["教材", "単元", "内容", "今後の課題", "質問", "印象", "授業のポイント"]);
   Object.assign(e.values, texts);
   e.chosen = {};
   assert.equal(Report.status(SHELL, e), "入力中");
@@ -65,22 +81,23 @@ test("未記入 → 入力中 → 記入済み。選んでいないものは「�
   e.chosen = { q: true, mood: true, point: true };
   assert.equal(Report.status(SHELL, e), "記入済み");
   e.selections.point = "p2";
-  assert.deepEqual(Report.missing(SHELL, e), ["授業のポイント"]);
+  assert.deepEqual(Report.missing(SHELL, e), ["ポイントの内容"]);
   e.values.tip = "語尾に注意";
   assert.equal(Report.status(SHELL, e), "記入済み");
   e.values.unit = " 　";
   assert.equal(Report.status(SHELL, e), "入力中");
-});
-test("前の版やPCで書いた枠は、選んだ印がなくても選んだものとして扱う", () => {
+}));
+test("前の版やPCで書いた枠は、選んだ印がなくても選んだものとして扱う", unchosen(() => {
   const e = full({});
   delete e.chosen;
   assert.equal(Report.status(SHELL, e), "記入済み");
-});
+}));
 
 // ---- 選んだ印 ----
-test("最初の選択肢を自分で選んだことが、ほかの端末にも届く", async (t) => {
+test("最初の選択肢を自分で選んだことが、ほかの端末にも届く（選択なしから始める場合）", unchosen(async (t) => {
   const { w, ph } = await switched(t);
   const other = w.phone("now", { ...ph.store });
+  ph.rules.presetChoices = other.rules.presetChoices = false;
   await ph.settle();
   await other.settle();
   const isChosen = (p) => Report.isChosen(p.sync.state && T, p.find(NAMES[1]), T.slots[0]);
@@ -96,6 +113,11 @@ test("最初の選択肢を自分で選んだことが、ほかの端末にも�
   ph.add(entry("z", "架空 五郎", "7"));
   ph.type("架空 五郎", "文だけ");
   assert.deepEqual({ ...ph.find("架空 五郎").chosen }, {});
+}));
+test("初期値のまま書いた枠に、選んだ印は付かない", async (t) => {
+  const { ph } = await switched(t);
+  ph.type(NAMES[1], "文だけ");
+  assert.equal(ph.find(NAMES[1]).chosen, undefined);
 });
 test("選んだだけの枠は空のまま。30日の片付けや取り込みの扱いは変わらない", () => {
   assert.equal(SyncMerge.isBlank(SHELL, blank({ chosen: { q: true } })), true);

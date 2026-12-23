@@ -142,6 +142,7 @@ function phone(url, version, store = {}) {
     globalThis.api = {
       T: () => templates[0],
       sync: TemplateSync,
+      rules: typeof Report === "undefined" ? {} : Report.RULES,
       find: (name) => templates[0].savedInputs.find((s) => s.name === name),
       open(name) { const t = templates[0]; persistActiveSavedInput(t); applySavedInput(t, this.find(name)); editingSavedInput.set(t.id, this.find(name).id); },
       leave() { persistActiveSavedInput(templates[0]); editingSavedInput.delete(templates[0].id); clearLiveInputs(templates[0]); },
@@ -153,7 +154,7 @@ function phone(url, version, store = {}) {
     };`, c);
   const a = c.api;
   return {
-    store, flags, sync: a.sync,
+    store, flags, sync: a.sync, rules: a.rules,
     open: (n) => a.open(n), leave: () => a.leave(),
     type: (n, text, field = "f1") => { a.open(n); a.write(field, text); },
     write: (text, field = "f1") => a.write(field, text),
