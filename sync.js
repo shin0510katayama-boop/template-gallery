@@ -448,11 +448,15 @@ const TemplateSync = (() => {
           // auto-save would undo what just arrived.
           for (const t of templates) {
             const snap = activeSavedInput(t);
-            if (snap) applySavedInput(t, snap);
+            if (!snap) continue;
+            if (typing()) noteUnseen(t, snap);
+            applySavedInput(t, snap);
           }
           // Drawing would take the field away in the middle of a word (or a 変換).
           if (typing()) undrawn = true;
           else render();
+        } else if (undrawn) {
+          for (const t of templates) if (activeSavedInput(t)) noteUnseen(t, activeSavedInput(t));
         }
         state.deleted = { ...merged.deleted };
         // Everything the server had is now in here too. Written after the templates, so

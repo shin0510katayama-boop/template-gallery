@@ -173,6 +173,21 @@ try {
   await until(() => onServer() === "閉じる前", "閉じるときに送られない");
   await hide(false);
   assert.equal(await page.evaluate(() => document.activeElement === window.fieldBefore), true);
+  // Rewritten elsewhere while away: emptying the old text it still shows leaves the new one.
+  const other = w.phone("now");
+  await other.settle();
+  other.type("架空 モモ", "別の端末の文", "tip");
+  await other.settle();
+  await hide(true);
+  await page.evaluate(() => TemplateSync.sync());
+  await until(async () => (await entryOf("d")).values.tip === "別の端末の文", "裏で受け取らない");
+  await hide(false);
+  assert.equal(await field("tip").inputValue(), "閉じる前");
+  await field("tip").fill("");
+  await field("tip").blur();
+  await until(async () => (await field("tip").inputValue()) === "別の端末の文", "新しい文が画面に出ない");
+  await synced();
+  assert.equal(onServer(), "別の端末の文");
   await field("tip").fill("");
   // The keyboard comes up over the lowest field: it has to stay in sight, also while it grows.
   const inSight = () => page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [r.top >= 0, r.bottom <= visualViewport.height, r.height]; });

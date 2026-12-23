@@ -135,7 +135,7 @@ function phone(url, version, store = {}) {
     let autoSavePendingId = null;
     const selections = new Map(), fieldValues = new Map(), editingSavedInput = new Map();
     let drawn = 0;
-    function render() { drawn++; }
+    function render() { drawn++; if (typeof unseen !== "undefined") unseen.clear(); }
     function migrateTemplate(t) { return t; }
     function saveTemplates() {
       TemplateSync.stamp(); localStorage.setItem(STORAGE_KEY, JSON.stringify(templates)); TemplateSync.afterSave();
@@ -151,6 +151,7 @@ function phone(url, version, store = {}) {
       open(name) { const t = templates[0]; persistActiveSavedInput(t); applySavedInput(t, this.find(name)); editingSavedInput.set(t.id, this.find(name).id); },
       leave() { persistActiveSavedInput(templates[0]); editingSavedInput.delete(templates[0].id); clearLiveInputs(templates[0]); },
       write(field, text) { fieldValues.set(templates[0].id + ":" + field, text); persistActiveSavedInput(templates[0]); },
+      live: (field) => fieldValues.get(templates[0].id + ":" + field),
       remove(name) { templates[0].savedInputs = templates[0].savedInputs.filter((s) => s.name !== name); saveTemplates(); },
       rename(name, to) { this.find(name).name = to; saveTemplates(); },
       choose(slot, option) { const t = templates[0]; selections.set(t.id + ":" + slot, option); persistActiveSavedInput(t, t.slots.find((s) => s.id === slot)); },
@@ -162,6 +163,8 @@ function phone(url, version, store = {}) {
     open: (n) => a.open(n), leave: () => a.leave(),
     type: (n, text, field = "f1") => { a.open(n); a.write(field, text); },
     write: (text, field = "f1") => a.write(field, text),
+    /** What the 枠 on screen would show if drawn now. */
+    live: (field = "f1") => a.live(field),
     /** Put in the background, or brought back. */
     hide(hidden = true) { flags.hidden = hidden; for (const fn of heard.visibilitychange || []) fn(); },
     drawn: () => a.drawn(),

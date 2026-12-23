@@ -233,10 +233,31 @@ function activeSavedInput(t) {
   return snap;
 }
 
+/** Text from another device that is in the 枠 but not on screen yet: it came while a field
+ * had the focus, and the field still shows the older text. Key as in fieldValues. */
+const unseen = new Map();
+
+/** Call when `snap` has just been synced and the screen is left as it is, before applySavedInput. */
+function noteUnseen(t, snap) {
+  for (const f of t.fields) {
+    const key = `${t.id}:${f.id}`;
+    const now = snap.values[f.id] ?? (f.default || "");
+    if (fieldValues.has(key) && fieldValues.get(key) !== now) unseen.set(key, now);
+    // Written over here since, and that is what was synced.
+    else if (unseen.get(key) !== now) unseen.delete(key);
+  }
+}
+
+/** Emptying a field removes the older text it shows, never the newer one nobody here has seen. */
+function keepUnseen() {
+  for (const [key, text] of unseen) if (fieldValues.get(key) === "") fieldValues.set(key, text);
+}
+
 /** Write what is on screen into the 枠 being edited. `picked` is the choice just tapped, if any. */
 function persistActiveSavedInput(t, picked) {
   const snap = activeSavedInput(t);
   if (!snap) return null;
+  keepUnseen();
   const { values, selections: branchSelections } = captureCurrentState(t);
   const decided = !!picked && !Report.isChosen(t, snap, picked);
   // Opening or leaving an entry is not an edit: it must not count as newer.
@@ -567,6 +588,7 @@ function render() {
   }
   // After a reload, or when the 枠 has only just arrived.
   if (t) openEntry(t);
+  unseen.clear();
   shownDay = FrameVault.today();
   document.body.dataset.screen = view.name;
   settingsEl.hidden = view.name !== "settings";

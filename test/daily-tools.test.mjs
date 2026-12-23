@@ -70,11 +70,50 @@ test("担当に戻った生徒の空の枠は、今日の一覧に戻る。講�
   const T = () => w.data().templates[0];
   await pc.pull();
   assert.ok(Roster.isHidden(T(), all(w)[0]));
-  assert.match(await pc.add("--group", "5講", HANAKO, "--group", "6講", JIRO, SABURO), /added: -\nreturned: 架空 花子, 架空 次郎, 架空 三郎/);
+  assert.match(await pc.add("--group", "5講", HANAKO, "--group", "6講", JIRO, "--group", "５講", SABURO), /added: -\nreturned: 架空 花子, 架空 次郎, 架空 三郎/);
   await pc.push();
   assert.equal(all(w).length, 3);
   assert.ok(all(w).every((s) => !Roster.isGone(s) && !Roster.isHidden(T(), s)));
   assert.deepEqual(all(w).map((s) => [s.group, s.lesson.start, s.lesson.subjects, s.values.f1]), [["5講", "18:20", "英語", ""], ["6講", undefined, "英語", ""], ["5講", "18:20", "英語", "書いた文"]]);
+});
+
+for (const encrypted of [false, true]) {
+  test(`今日もう転記済みの生徒には足さず、件数を知らせる。別の講なら足す（${encrypted ? "暗号化" : "切り替え前"}）`, async (t) => {
+    const saved = [
+      FrameVault.markDone(at(entry("a", HANAKO, "5講", "写した文"))), at(entry("b", JIRO, "5講", "書いた文")),
+      FrameVault.markDone(at(entry("c", SABURO, "5講", "昨日の文"), -1)),
+    ];
+    const s = encrypted ? await switched(t, saved) : null;
+    const w = s ? s.w : await world(t, { saved });
+    const pc = s ? s.pc : w.pc("now");
+    const held = async () => (s ? await s.held() : all(w)).filter((x) => x.date === day()).map((x) => [x.name, x.group, x.values.f1, FrameVault.isDone(x)]);
+    await pc.pull();
+    assert.ok(!pc.view().templates[0].savedInputs.some((x) => x.name === HANAKO)); // pull leaves it out
+    const said = await pc.add("--group", "５講", HANAKO, JIRO, SABURO);
+    assert.match(said, /added: ５講 架空 三郎\n今日もう転記済みなので、足さなかった人：1件/);
+    assert.match(await pc.add(HANAKO), /added: -\n.*1件/);
+    await pc.push();
+    // After a push, too, and for a second lesson of either.
+    assert.match(await pc.add("--group", "5", HANAKO, JIRO, "--group", "6講", HANAKO, JIRO), /added: 6講 架空 花子, 6講 架空 次郎\n.*1件/);
+    await pc.push();
+    assert.match(await pc.add("--group", "6", HANAKO, JIRO), /added: -\n$/);
+    assert.deepEqual((await held()).sort(), [
+      [HANAKO, "5講", "写した文", true], [HANAKO, "6講", "", false], [JIRO, "5講", "書いた文", false], [JIRO, "6講", "", false], [SABURO, "５講", "", false],
+    ].sort());
+  });
+}
+test("講の付いていない今日の転記済みの枠は、1つの講の分とみなす", async (t) => {
+  const w = await world(t, { saved: [FrameVault.markDone(at(entry("a", HANAKO, "", "写した文")))] });
+  const pc = w.pc("now");
+  await pc.pull();
+  assert.match(await pc.add("--group", "5", HANAKO, "--group", "6", HANAKO), /added: 6 架空 花子\n.*1件/);
+});
+test("担当から外れた書いてある枠が別の講にあっても、今日の講の枠を足せる", async (t) => {
+  const w = await world(t, { saved: [{ ...at(entry("a", HANAKO, "5", "書いた文")), lesson: { koma: 5, gone: true } }] });
+  const pc = w.pc("now");
+  await pc.pull();
+  assert.match(await pc.add("--group", "6", HANAKO), /added: 6 架空 花子\n$/);
+  assert.equal(pc.view().templates[0].savedInputs[0].values.f1, "書いた文");
 });
 
 // ---- 手順書 ----
@@ -149,6 +188,53 @@ for (const encrypted of [false, true]) {
     ph.flags.focused = false;
     await until(() => !ph.state().dirty);
     assert.equal((await texts())[HANAKO].f1, "電波なしの文");
+  });
+}
+for (const encrypted of [false, true]) {
+  // Two phones in the same field: A is put away with it focused, and B rewrites it meanwhile.
+  const start = async (t) => {
+    const s = encrypted ? await switched(t, [entry("a", HANAKO, "5", "前の文")]) : null;
+    const w = s ? s.w : await world(t, { saved: [entry("a", HANAKO, "5", "前の文")] });
+    const a = s ? s.ph : w.phone("now");
+    await a.settle();
+    const b = s ? await s.other() : w.phone("now");
+    await b.settle();
+    a.open(HANAKO);
+    a.flags.focused = true;
+    const server = async () => (s ? (await s.texts())[HANAKO] : w.frames()[HANAKO]);
+    const arrive = async (text) => {
+      b.type(HANAKO, text);
+      await b.settle();
+      a.write(`課題 ${text}`, "f2"); // something to send, so that hiding syncs
+      a.hide();
+      await until(() => a.find(HANAKO).values.f1 === text && !a.sync.syncing);
+      a.hide(false);
+    };
+    const finish = async () => { a.flags.focused = false; await quiet(); await a.settle(); return [await server(), a.find(HANAKO).values.f1, a.live()]; };
+    return { a, b, arrive, finish, server };
+  };
+  const mode = encrypted ? "暗号化" : "切り替え前";
+  test(`裏から戻って古い文を消しても、別の端末の新しい文は残る（${mode}）`, async (t) => {
+    const { a, arrive, finish } = await start(t);
+    await arrive("Bの文");
+    a.write("");
+    await arrive("Bの文の続き"); // once more, still not seen
+    a.write("");
+    assert.deepEqual(await finish(), ["Bの文の続き", "Bの文の続き", "Bの文の続き"]);
+    // Drawn by now: emptying it is meant.
+    a.write("");
+    assert.deepEqual(await finish(), ["", "", ""]);
+  });
+  test(`裏から戻って書き足した文は残り、送った後に消せば消える（${mode}）`, async (t) => {
+    const { a, arrive, finish, server } = await start(t);
+    await arrive("Bの文");
+    a.write("前の文とAの続き");
+    a.hide();
+    await until(() => !a.state().dirty && !a.sync.syncing);
+    assert.equal(await server(), "前の文とAの続き");
+    a.hide(false);
+    a.write("");
+    assert.deepEqual(await finish(), ["", "", ""]);
   });
 }
 test("開いている枠がほかで消されていたら、裏に回しても画面の行き先を失わない", async (t) => {
