@@ -1,0 +1,16 @@
+/* アプリ（style.css）と同じ、白黒＋黄色 */
+body { width: 300px; margin: 0; padding: 16px 20px; font: 13px/1.6 -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", system-ui, sans-serif; color: #171819; background: #fff; }
+h1 { margin: 0 0 4px; font-size: 16px; font-weight: 650; }
+p, ul { margin: 0 0 8px; }
+ul { padding: 0; list-style: none; }
+#mode, summary, th, #sure-text { font-size: 12px; color: #636668; }
+section, details, #switch { margin-top: 16px; padding-top: 12px; border-top: 1px solid #dbdcdd; }
+summary { min-height: 32px; line-height: 32px; cursor: pointer; }
+button { min-height: 44px; margin-right: 20px; padding: 0; font: inherit; font-size: 14px; font-weight: 550; color: inherit; background: none; border: 0; cursor: pointer; }
+#run, #yes { padding: 0 16px; color: #fff; font-weight: 650; background: #171819; border-radius: 4px; }
+#toggle { font-size: 13px; font-weight: 500; color: #636668; }
+button:disabled { opacity: .4; cursor: default; }
+table { border-collapse: collapse; }
+th, td { padding: 2px 18px 2px 0; text-align: left; font-weight: normal; }
+.failed { font-weight: 600; text-decoration: underline 3px #ffda26; text-underline-offset: 5px; }
+#history { max-height: 180px; overflow: auto; font-size: 12px; }

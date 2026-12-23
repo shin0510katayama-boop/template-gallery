@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>担当生徒の取り込み</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>担当生徒の取り込み</h1>
+  <p id="mode"></p>
+  <button id="run" type="button">いま読む</button>
+  <section id="last"></section>
+  <details><summary>これまでの結果</summary><ul id="history"></ul></details>
+  <div id="switch">
+    <button id="toggle" type="button"></button>
+    <div id="sure" hidden>
+      <p id="sure-text"></p>
+      <button id="yes" type="button">切り替える</button>
+      <button id="no" type="button">やめる</button>
+    </div>
+  </div>
+  <script src="reasons.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

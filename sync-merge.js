@@ -56,12 +56,12 @@
     return stable(meta);
   };
   const shellKey = (t) => {
-    const { savedInputs, _mtime, ...shell } = t;
+    const { savedInputs, _mtime, imported, ...shell } = t;
     return stable(shell);
   };
   /** Same template, whatever the order of its entries and however unset values are written. */
   function sameTemplate(a, b) {
-    if (shellKey(a) !== shellKey(b) || entriesOf(a).length !== entriesOf(b).length) return false;
+    if (shellKey(a) !== shellKey(b) || stable(a.imported) !== stable(b.imported) || entriesOf(a).length !== entriesOf(b).length) return false;
     const other = byId(entriesOf(b));
     return entriesOf(a).every((e) => {
       const o = other.get(e.id);
@@ -75,10 +75,31 @@
     return isBlank(t, win) && !isBlank(t, lose) ? lose : win;
   }
 
-  /** Both sides have the entry and we know what it was when they last agreed. */
+  /** Without an ancestor: the later text, plus what only the other one has filled in. The
+   * name carries no date of its own, so the shared copy's stands. A 転記済み mark counts
+   * from either side, but only one made for the very text that is kept. */
+  function combine(t, remote, local) {
+    const win = laterEntry(t, remote, local);
+    const lose = win === remote ? local : remote;
+    const values = { ...win.values };
+    for (const id of Object.keys(lose.values || {})) if (valueOf(t, win, id) === "") values[id] = valueOf(t, lose, id);
+    const out = { ...remote, values, selections: win.selections };
+    const marked = [remote, local].find((e) => e.done && e.done.savedAt === e.savedAt
+      && e.savedAt === win.savedAt && sameContent(t, e, out));
+    return marked ? { ...out, done: marked.done } : out;
+  }
+  /** 転記済み is recorded against savedAt, so changed text must never keep the old one,
+   * even when a device's clock was ahead. */
+  function dated(t, out, local, remote) {
+    const at = Math.max(local.savedAt || 0, remote.savedAt || 0);
+    const stale = [local, remote].some((e) => (e.savedAt || 0) === at && !sameContent(t, e, out));
+    return { ...out, savedAt: at + (stale ? 1 : 0) };
+  }
+
+  /** Both sides have the entry; `base` is what it was when they last agreed, if known. */
   function mergeEntry(t, base, local, remote) {
     if (sameContent(t, local, remote) && metaKey(local) === metaKey(remote)) return remote;
-    if (!base) return laterEntry(t, remote, local);
+    if (!base) return dated(t, combine(t, remote, local), local, remote);
     const localIsLater = (local.savedAt || 0) >= (remote.savedAt || 0);
     const pick = (get, empty) => {
       const [b, l, r] = [stable(get(base)), stable(get(local)), stable(get(remote))];
@@ -102,8 +123,7 @@
       const v = selectionOf(t, pick((e) => selectionOf(t, e, id)), id);
       if (v !== undefined) out.selections[id] = v;
     }
-    out.savedAt = Math.max(local.savedAt || 0, remote.savedAt || 0);
-    return out;
+    return dated(t, out, local, remote);
   }
 
   function normalize(d) {
@@ -141,8 +161,14 @@
 
     const mergeTemplate = (b, l, r) => {
       const [bk, lk, rk] = [b && shellKey(b), shellKey(l), shellKey(r)];
-      const localShell = lk !== rk && lk !== bk && (rk === bk || mtime(l) >= mtime(r));
+      // _mtime moves with every entry, so without an ancestor only an edit of the template
+      // itself (updatedAt) counts.
+      const localShell = lk !== rk && lk !== bk
+        && (rk === bk || (b ? mtime(l) >= mtime(r) : (l.updatedAt || 0) > (r.updatedAt || 0)));
       const out = { ...(localShell ? l : r) };
+      // When Comiru was last read: news of its own, never a reason to prefer a side's 本文.
+      const read = [l, r].map((x) => x.imported).filter(Boolean).sort((x, y) => y.at - x.at)[0];
+      if (read) out.imported = read;
       const be = byId(entriesOf(b));
       const le = byId(entriesOf(l));
       const re = byId(entriesOf(r));
@@ -243,5 +269,5 @@
     return out;
   }
 
-  return { TOMBSTONE_TTL, merge, mergeLegacy, nextTrash, sameContent, sameTemplate, contentKey, stable, normalize };
+  return { TOMBSTONE_TTL, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
 });

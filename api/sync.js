@@ -1,6 +1,7 @@
 // Sync storage for the app (replaces the old GitHub-repo sync).
 //
-//   GET  /api/sync                          -> { version, data }   (data is null until the first write)
+//   GET  /api/sync                          -> { version, data, line }   (data is null until the first
+//                                              write; `line`: see api/vault.js)
 //   PUT  /api/sync  { baseVersion, data, merge: 2 }
 //                                           -> { version }          409 { version } if someone wrote first
 //
@@ -9,18 +10,24 @@
 // older screen or tool that may be missing entries: the server matches them itself, and
 // if that changed anything it stores the result and answers 409 so the writer rereads.
 //
+// After the switch to encrypted storage (api/vault.js) this window answers 423 to
+// everyone, so an old screen or tool can neither read stale data nor split it in two.
+// Only a holder of the key may still use it (X-Vault-Token), to write the data back.
+//
 // Every request needs `Authorization: Bearer <SYNC_SECRET>`. Data lives in Upstash
 // Redis (Vercel Marketplace "Upstash for Redis"), reached over its REST API so no
 // packages are needed. Each write keeps the previous copy in a short history list.
 const crypto = require("crypto");
 const SyncMerge = require("../sync-merge.js");
+const vault = require("./vault.js");
 
 const KEY = "template:sync";
 const HISTORY_KEY = "template:sync:history";
 const HISTORY_LEN = 30;
 
 // Compare-and-set: write only when the caller saw the latest version.
-const CAS_SCRIPT = `
+const CAS_SCRIPT = `-- sync:write
+if ARGV[6] ~= '1' and redis.call('EXISTS', KEYS[3]) == 1 then return {2, 0} end
 local cur = tonumber(redis.call('HGET', KEYS[1], 'v')) or 0
 if cur ~= tonumber(ARGV[1]) then return {0, cur} end
 local old = redis.call('HGET', KEYS[1], 'd')
@@ -79,9 +86,11 @@ module.exports = async (req, res) => {
   if (!authorized(req, secret)) return send(res, 401, { error: "unauthorized" });
 
   try {
+    const { active, allowed } = await vault.gate(req.headers["x-vault-token"]);
+    if (active && !allowed) return send(res, 423, { error: "moved" });
     if (req.method === "GET") {
-      const [v, d] = await redis(cfg, ["HMGET", KEY, "v", "d"]);
-      return send(res, 200, { version: Number(v) || 0, data: d ? JSON.parse(d) : null });
+      const [v, d, line] = await redis(cfg, ["HMGET", KEY, "v", "d", "line"]);
+      return send(res, 200, { version: Number(v) || 0, data: d ? JSON.parse(d) : null, line: line || "sync" });
     }
     if (req.method === "PUT") {
       const body = await readBody(req);
@@ -100,14 +109,16 @@ module.exports = async (req, res) => {
         : SyncMerge.mergeLegacy(stored, body.data, trash, digest);
       const nextTrash = SyncMerge.nextTrash(stored, data, trash, digest);
       const [ok, version] = await redis(cfg, [
-        "EVAL", CAS_SCRIPT, "2", KEY, HISTORY_KEY,
+        "EVAL", CAS_SCRIPT, "3", KEY, HISTORY_KEY, vault.POINTER,
         String(base), JSON.stringify(data), String(HISTORY_LEN), new Date().toISOString(), JSON.stringify(nextTrash),
+        allowed ? "1" : "",
       ]);
+      if (ok === 2) return send(res, 423, { error: "moved" });
       return send(res, ok === 1 && same ? 200 : 409, { version: Number(version) });
     }
     res.setHeader("Allow", "GET, PUT");
     return send(res, 405, { error: "method_not_allowed" });
-  } catch (e) {
-    return send(res, 502, { error: "storage_error", message: String(e.message || e) });
+  } catch {
+    return send(res, 502, { error: "storage_error" });
   }
 };

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "担当生徒の取り込み",
+  "version": "1.0.0",
+  "description": "Comiruの「本日の担当生徒一覧」を読み、指導報告書アプリの名簿に足します。",
+  "minimum_chrome_version": "120",
+  "permissions": ["alarms", "storage", "scripting"],
+  "host_permissions": ["https://template-gallery-tan.vercel.app/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://comiru.jp/sakurasaku-izumoekiminami/top", "https://comiru.jp/sakurasaku-izumoekiminami/top?*"],
+      "js": ["comiru-reader.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "担当生徒の取り込み" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+  }
+}
