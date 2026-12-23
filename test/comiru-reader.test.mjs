@@ -8,8 +8,8 @@ import { page, student, rowsOf, CLASS, LOGIN } from "./comiru-page.mjs";
 const DAY = "2026-12-21";
 const read = (html, today = DAY) => ComiruReader.read(parse(html), today);
 
-for (const shape of ["heading", "merged"]) {
-  test(`一覧を読む（${shape === "heading" ? "講が見出しの行" : "講が縦に結合"}）`, () => {
+for (const shape of ["real", "heading", "merged"]) {
+  test(`一覧を読む（${{ real: "実物と同じ作り", heading: "講が見出しの行", merged: "講が縦に結合" }[shape]}）`, () => {
     assert.deepEqual(read(page({ date: DAY, shape })), { ok: true, date: DAY, rows: rowsOf(CLASS) });
   });
   test(`同じ生徒の2コマは2件になる（${shape}）`, () => {
@@ -17,12 +17,22 @@ for (const shape of ["heading", "merged"]) {
     assert.deepEqual(read(page({ date: DAY, shape, list })).rows, rowsOf(list));
   });
 }
+test("一覧の外の「データがありません」で0人にしない。実物と同じ作りで6人を読む", () => {
+  const six = [4, 5, 6].flatMap((k) => [student(100 + k, `架空 ${"甲乙丙"[k - 4]}`, k), student(2000 + k, `例示 ${"甲乙丙"[k - 4]}`, k, "中学1年生", "国")]);
+  const html = page({ date: DAY, list: six });
+  assert.match(html, /データがありません/);
+  assert.deepEqual(read(html), { ok: true, date: DAY, rows: rowsOf(six) });
+  // 表の行がまだ出ていないだけなら、0人ではなく失敗
+  assert.equal(read(html.replace(/<tbody>[^]*<\/tbody>/, "<tbody></tbody>")).code, "empty_unsure");
+  // 2人目の行が欠けた形や、氏名のない行は、全体を失敗にする
+  assert.equal(read(html.replace("例示　甲", "")).code, "unreadable_row");
+});
 test("0人は「データがありません」があるときだけ", () => {
   assert.deepEqual(read(page({ date: DAY, list: [] })), { ok: true, date: DAY, rows: [] });
   assert.equal(read(page({ date: DAY, body: "" })).code, "empty_unsure");
 });
 test("読めないときは理由だけを返し、読めた分も渡さない", () => {
-  const good = page({ date: DAY });
+  const good = page({ date: DAY, shape: "heading" });
   const cases = [
     [LOGIN, "login"],
     ["<div><h1>お知らせ</h1></div>", "no_heading"],

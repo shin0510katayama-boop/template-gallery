@@ -14,11 +14,18 @@
     for (const m of s.matchAll(KEEP)) { out += maskPart(s.slice(at, m.index)) + m[0]; at = m.index + m[0].length; }
     return (out + maskPart(s.slice(at))).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, " / ").slice(0, 160);
   };
-  const cls = (el) => (el.getAttribute("class") || "").replace(/\d+/g, "9").replace(/[^\x20-\x7e]+/g, "?").slice(0, 80);
+  // Ids can be letters as well as digits (S_…), so in addresses only known words are kept.
+  const WORDS = /^(sakurasaku-izumoekiminami|top|student|students|reports|attendance_record|edit|new|)$/;
+  const address = (href) => {
+    const [, path, rest] = /^([^?#]*)(.*)$/s.exec(href);
+    return path.split("/").map((x) => (WORDS.test(x) ? x : /^\d+$/.test(x) ? "9" : /^S_/.test(x) ? "S_＊" : "＊")).join("/") + (rest ? "?" : "");
+  };
+  const cls = (el) => (el.getAttribute("class") || "").replace(/S_[\w-]+/g, "S_＊")
+    .replace(/[A-Za-z0-9]+/g, (x) => (/^\d+$/.test(x) ? "9" : /\d/.test(x) ? "＊" : x)).replace(/[^\x20-\x7e＊]+/g, "?").slice(0, 80);
   const tag = (el) => el.tagName.toLowerCase() + (cls(el) ? `.${cls(el).split(/\s+/).join(".")}` : "");
   const tree = (el, depth) => (depth === 0 ? [] : Array.from(el.children, (c) => {
     const kids = tree(c, depth - 1);
-    const href = c.tagName === "A" ? `[${(c.getAttribute("href") || "").replace(/[?#].*$/, "?").replace(/\d+/g, "9").replace(/[^\x20-\x7e]+/g, "?")}]` : "";
+    const href = c.tagName === "A" ? `[${address(c.getAttribute("href") || "")}]` : "";
     return tag(c) + href + (c.getClientRects().length ? "" : "(非表示)") + (kids.length ? `>(${kids.join(" ")})` : "");
   }));
   const out = { ページ: location.pathname === "/sakurasaku-izumoekiminami/top", 引数あり: location.search !== "", 状態: document.readyState };
@@ -36,7 +43,15 @@
   out.日付欄 = date ? { 種類: date.type, 値の形: mask(date.value) } : null;
   out.パスワード欄 = document.querySelectorAll("input[type=password]").length;
   out.枠内ページ = document.querySelectorAll("iframe").length;
-  out.空の表示 = document.body.innerText.includes("データがありません");
+  // Other parts of the page say this too, so where it is matters, not whether.
+  out.空の表示 = [];
+  for (const el of document.querySelectorAll("body *")) {
+    if (/^(SCRIPT|STYLE)$/.test(el.tagName) || !el.textContent.includes("データがありません")) continue;
+    if (Array.from(el.children).some((c) => c.textContent.includes("データがありません"))) continue;
+    const path = [];
+    for (let up = el; up && up !== document.body && path.length < 5; up = up.parentElement) path.unshift(tag(up));
+    out.空の表示.push({ 場所: path.join(">"), 見える: el.getClientRects().length > 0, 一覧の表の中: !!el.closest("table") && /コマ/.test(el.closest("table").innerText) });
+  }
 
   out.表 = [];
   for (const table of document.querySelectorAll("table")) {

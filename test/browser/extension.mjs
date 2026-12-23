@@ -159,7 +159,9 @@ try {
   const p = await ctx.newPage();
   await p.goto(TOP);
   const shape = await p.evaluate(fs.readFileSync(path.join(EXT, "check-structure.js"), "utf8"));
-  assert.doesNotMatch(shape, /架空|花子|次郎|例示|三郎|先生|9000|数IIB|算数|英語/);
+  assert.doesNotMatch(shape, /架空|花子|次郎|例示|三郎|先生|9000|数IIB|算数|英語|kakuu|NoId|宿題 5|読まない/);
+  assert.match(shape, /student\/S_＊\]/);
+  assert.deepEqual(JSON.parse(shape).空の表示.map((x) => x.一覧の表の中), [false]);
   assert.match(shape, /コマ/);
   assert.equal(await p.evaluate(() => window.clicked), undefined);
   if (shots) fs.writeFileSync(path.join(shots, "structure.json"), shape);
