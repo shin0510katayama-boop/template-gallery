@@ -128,7 +128,7 @@ try {
   const phone = await ctx.newPage();
   await phone.goto(`${APP}/`);
   await phone.waitForFunction(() => templates[0]?.savedInputs.length === 4);
-  const groups = await phone.evaluate(() => [...document.querySelectorAll(".saved-group")].map((g) => g.innerText.replace(/\s+/g, " ")));
+  const groups = await phone.evaluate(() => [...document.querySelectorAll(".row")].map((g) => g.innerText.replace(/\s+/g, " ")));
   assert.ok(groups.some((g) => /架空 花子.*担当から外れました/.test(g)));
   assert.ok(!groups.some((g) => /架空 次郎/.test(g)));
   await shot(phone, "app-list");
@@ -141,12 +141,14 @@ try {
   assert.match(await phone.evaluate(() => document.querySelector("#roster-status").textContent), /取り込み失敗.*ログイン.*最後の成功/);
   assert.equal(phone.isClosed(), false, "開いていたアプリのタブは閉じない");
   step("ログイン切れ：枠はそのまま、理由が両方に出る", got);
-  await phone.click("#btn-sync");
+  assert.match(await phone.innerText("#sync-strip"), /名簿を取り込めませんでした/);
+  await phone.click("[data-go=settings]");
+  await phone.focus("#sync-secret");
   await shot(phone, "app-failed");
   got = await read();
   assert.equal(got.last.code, "app_busy");
-  step("アプリの画面を開いている間は待つ", got);
-  await phone.click("#btn-sync-cancel");
+  step("アプリで打っている間は待つ", got);
+  await phone.click("#settings [data-act=back]");
 
   mode = "list";
   list = [];

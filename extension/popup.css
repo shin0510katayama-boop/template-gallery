@@ -1,12 +1,16 @@
-body { width: 300px; margin: 0; padding: 16px; font: 14px/1.6 system-ui, sans-serif; color: #14284f; background: #fff; }
-h1 { margin: 0 0 4px; font-size: 16px; }
-p, ul { margin: 0 0 10px; }
-ul { padding-left: 18px; }
-section, details, #switch { margin-top: 12px; padding-top: 12px; border-top: 1px solid #d5dbe6; }
-button { padding: 6px 14px; font: inherit; color: #14284f; background: #fff; border: 1px solid #14284f; border-radius: 6px; cursor: pointer; }
-#run, #yes { color: #fff; background: #14284f; }
+/* アプリ（style.css）と同じ、白黒＋黄色 */
+body { width: 300px; margin: 0; padding: 20px 24px; font: 13px/1.6 -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", system-ui, sans-serif; color: #151515; background: #fff; }
+h1 { margin: 0 0 4px; font-size: 16px; font-weight: 650; }
+p, ul { margin: 0 0 8px; }
+ul { padding: 0; list-style: none; }
+#mode, summary, th, #sure-text { font-size: 12px; color: #616161; }
+section, details, #switch { margin-top: 16px; }
+summary { min-height: 32px; line-height: 32px; cursor: pointer; }
+button { min-height: 44px; margin-right: 20px; padding: 0; font: inherit; font-size: 14px; font-weight: 600; color: inherit; text-decoration: underline 1px; text-underline-offset: 6px; background: none; border: 0; cursor: pointer; }
+#run, #yes { padding: 0 16px; color: #fff; text-decoration: none; background: #151515; }
+#toggle { font-size: 13px; font-weight: 500; color: #616161; }
 button:disabled { opacity: .4; cursor: default; }
 table { border-collapse: collapse; }
-th, td { padding: 2px 14px 2px 0; text-align: left; font-weight: normal; }
-.failed { color: #c62828; }
-#history { max-height: 180px; overflow: auto; margin-top: 8px; font-size: 13px; }
+th, td { padding: 2px 18px 2px 0; text-align: left; font-weight: normal; }
+.failed { font-weight: 600; text-decoration: underline 3px #ffda21; text-underline-offset: 5px; }
+#history { max-height: 180px; overflow: auto; font-size: 12px; }

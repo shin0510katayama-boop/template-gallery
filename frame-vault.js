@@ -279,7 +279,7 @@
       }
       const mine = kind === "emptied" && t.savedInputs.find((x) => x.id === entry.id || x.restored === entry.id);
       const { done, ...plain } = clone(entry);
-      if (mine) Object.assign(mine, { values: plain.values, selections: plain.selections, savedAt: now });
+      if (mine) Object.assign(mine, { values: plain.values, selections: plain.selections, chosen: plain.chosen, savedAt: now });
       // A new id: the old one is on record as deleted, or still in use.
       else t.savedInputs.push({ ...plain, id: globalThis.crypto.randomUUID(), restored: entry.id, savedAt: now, ...(kind === "differs" ? { name: `${plain.name}（控え ${day}）` } : {}) });
       t._mtime = now;

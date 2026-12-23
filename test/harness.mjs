@@ -34,7 +34,7 @@ const FILES = {
 
 const V116 = "test/legacy/1.16.0";
 FILES["1.16"] = { api: `${V116}/api/sync.js`, sync: `${V116}/sync.js`, app: `${V116}/app-saved-inputs.js`, cli: `${V116}/tools/sync-cli.mjs`, libs: [`${V116}/sync-merge.js`] };
-FILES.now.libs = ["sync-merge.js", "frame-vault.js", "roster.js"];
+FILES.now.libs = ["sync-merge.js", "frame-vault.js", "roster.js", "report.js"];
 
 export const TEMPLATE = "T";
 export const entry = (id, name, group, text = "", savedAt = Date.now() - 7200e3) => ({
@@ -106,10 +106,12 @@ export async function world(t, { server = "now", saved = [], deleted = {} } = {}
 function phone(url, version, store = {}) {
   let templatesOnLoad = JSON.parse(store["templateCopier.templates.v1"] || "[]");
   store["templateCopier.sync.v2"] ??= JSON.stringify({ secret: SECRET, version: null, deleted: {}, dirty: false });
-  const flags = { focused: false, online: true };
+  const flags = { focused: false, online: true, retries: false };
   const c = vm.createContext({
     console, TextEncoder, TextDecoder, URLSearchParams, btoa, atob, now: () => Date.now(), clearTimeout, navigator: { onLine: true }, crypto,
-    setTimeout: (fn, ms) => setTimeout(fn, ms / 50),
+    // The wait after a failed sync (30s) stays as it is unless a test asks for it, so that it
+    // neither gets in the way nor keeps the tests from ending.
+    setTimeout: (fn, ms) => (ms < 30e3 || flags.retries ? setTimeout(fn, ms / 50) : setTimeout(fn, ms).unref()),
     window: { addEventListener() {} },
     document: {
       querySelector: () => null, addEventListener() {}, visibilityState: "visible",
@@ -122,7 +124,7 @@ function phone(url, version, store = {}) {
   });
   const app = read(FILES[version].app);
   const from = app.indexOf("function selectedOptionId");
-  const to = app.indexOf("// ---- 一時保存の選択モード");
+  const to = app.indexOf("// ---- 画面 ----");
   vm.runInContext("Date.now = now;", c);
   for (const f of FILES[version].libs || []) vm.runInContext(read(f), c);
   vm.runInContext(`
@@ -136,7 +138,7 @@ function phone(url, version, store = {}) {
       TemplateSync.stamp(); localStorage.setItem(STORAGE_KEY, JSON.stringify(templates)); TemplateSync.afterSave();
     }
     ${app.slice(from, to === -1 ? undefined : to)}
-    ${read(FILES[version].sync).split("// ---- 同期ダイアログ ----")[0]}
+    ${read(FILES[version].sync).split(/\/\/ ---- (?:同期ダイアログ|設定の画面) ----/)[0]}
     globalThis.api = {
       T: () => templates[0],
       sync: TemplateSync,
@@ -146,6 +148,7 @@ function phone(url, version, store = {}) {
       write(field, text) { fieldValues.set(templates[0].id + ":" + field, text); persistActiveSavedInput(templates[0]); },
       remove(name) { templates[0].savedInputs = templates[0].savedInputs.filter((s) => s.name !== name); saveTemplates(); },
       rename(name, to) { this.find(name).name = to; saveTemplates(); },
+      choose(slot, option) { const t = templates[0]; selections.set(t.id + ":" + slot, option); persistActiveSavedInput(t, t.slots.find((s) => s.id === slot)); },
       add(e) { templates[0].savedInputs.push(e); saveTemplates(); },
     };`, c);
   const a = c.api;
@@ -154,6 +157,7 @@ function phone(url, version, store = {}) {
     open: (n) => a.open(n), leave: () => a.leave(),
     type: (n, text, field = "f1") => { a.open(n); a.write(field, text); },
     write: (text, field = "f1") => a.write(field, text),
+    choose: (slot, option) => a.choose(slot, option), find: (n) => a.find(n),
     remove: (n) => a.remove(n), rename: (n, to) => a.rename(n, to), add: (e) => a.add(e),
     frames: () => Object.fromEntries((a.T()?.savedInputs || []).map((s) => [s.name, s.values.f1])),
     /** Sync until nothing is left to send. */

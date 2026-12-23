@@ -1,26 +1,26 @@
 {
   "name": "Template",
   "short_name": "Template",
-  "description": "よく使う文章テンプレートを保存して、ボタン一つでコピーできるアプリ",
+  "description": "担当生徒ごとに書き込むと、指導報告書の文になるアプリ",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#F2F5FA",
-  "theme_color": "#162B51",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
   "icons": [
     {
-      "src": "icons/icon-180.png?v=1.18.0",
+      "src": "icons/icon-180.png?v=1.19.0",
       "sizes": "180x180",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "icons/icon-192.png?v=1.18.0",
+      "src": "icons/icon-192.png?v=1.19.0",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "icons/icon-512.png?v=1.18.0",
+      "src": "icons/icon-512.png?v=1.19.0",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

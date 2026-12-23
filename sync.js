@@ -19,10 +19,11 @@ const SYNC_OLD_KEY = "templateCopier.sync.v1"; // GitHub sync (until ver1.13)
 const SYNC_URL = "/api/sync";
 const VAULT_URL = "/api/vault";
 const VAULT_KEY_KEY = "templateCopier.vault.key.v1";
+const RETRY_MS = 30e3; // after a failed sync
 
 const TemplateSync = (() => {
   /** `mode` is where the shared copy lives: "sync" (/api/sync) or "vault" (encrypted).
-   * @type {{secret:string,mode:string,version:number|string|null,deleted:Object<string,number>,dirty:boolean,lastSyncedAt:number|null,lastError:string|null,lost?:boolean}} */
+   * @type {{secret:string,mode:string,version:number|string|null,deleted:Object<string,number>,dirty:boolean,lastSyncedAt:number|null,lastError:string|null,stuck:boolean,lost?:boolean}} */
   let state = loadState();
   /** id -> JSON of the template as last written, to spot which ones changed. */
   let snapshot = new Map();
@@ -38,10 +39,11 @@ const TemplateSync = (() => {
   let saveSeq = 0;
   let pushTimer = null;
   let retryTimer = null;
+  let failTimer = null;
   const listeners = new Set();
 
   function loadState() {
-    const base = { secret: "", mode: "sync", version: null, deleted: {}, dirty: false, lastSyncedAt: null, lastError: null };
+    const base = { secret: "", mode: "sync", version: null, deleted: {}, dirty: false, lastSyncedAt: null, lastError: null, stuck: false };
     try {
       const saved = localStorage.getItem(SYNC_KEY);
       if (saved) return { ...base, ...JSON.parse(saved) };
@@ -144,6 +146,17 @@ const TemplateSync = (() => {
   function retryLater() {
     if (retryTimer) return;
     retryTimer = setTimeout(() => { retryTimer = null; sync(); }, 3000);
+  }
+
+  /** After a failure, try again by itself; until then 「今すぐ再試行」 does it at once. */
+  function retryAfterFailure() {
+    clearTimeout(failTimer);
+    failTimer = setTimeout(() => { failTimer = null; sync(); }, RETRY_MS);
+  }
+
+  /** Trying again cannot help with these: the 合言葉 or the 鍵 has to be seen to first. */
+  function needsHand(e) {
+    return e.status === 401 || ["need_key", "bad_code", "incomplete", "cannot_decrypt", "old_server"].includes(e.code);
   }
 
   async function api(method, body) {
@@ -361,7 +374,7 @@ const TemplateSync = (() => {
   }
 
   function describeError(e) {
-    if (e.code === "need_key") return "この端末に鍵がありません。下の「鍵」に入れてください";
+    if (e.code === "need_key") return "この端末に鍵がありません。設定の「鍵」に入れてください";
     if (e.code === "old_server") return "サーバーが古い版になっています。この端末の内容はそのまま残しています";
     if (e.code === "incomplete") return "保存された内容の一部が欠けています。この端末の内容はそのまま残しています。「鍵を作り直す」で、この端末の枠から作り直せます";
     if (e.code === "cannot_decrypt") return "保存された内容を開けませんでした。何も書き換えていません。「鍵を作り直す」で、この端末の枠から作り直せます";
@@ -377,7 +390,11 @@ const TemplateSync = (() => {
     if (syncing) { again = true; return; }
     if (busy()) { retryLater(); return; }
     syncing = true;
+    clearTimeout(failTimer);
+    failTimer = null;
+    listeners.forEach((fn) => fn());
     let lost = false;
+    let stuck = false;
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         const seqAtStart = saveSeq;
@@ -442,9 +459,12 @@ const TemplateSync = (() => {
     } catch (e) {
       state.lastError = describeError(e);
       lost = isLost(e);
+      stuck = needsHand(e);
+      if (!stuck) retryAfterFailure();
     } finally {
       syncing = false;
       state.lost = lost;
+      state.stuck = stuck;
       saveState();
       if (again) { again = false; setTimeout(sync, 500); }
     }
@@ -459,6 +479,7 @@ const TemplateSync = (() => {
   }
 
   function disconnect() {
+    clearTimeout(failTimer);
     state.secret = "";
     state.version = null;
     state.lastError = null;
@@ -499,72 +520,99 @@ const TemplateSync = (() => {
     get canReplaceKey() { return !!state.lost || !unsent(); },
     get syncing() { return syncing; },
     get busy() { return busy(); },
+    get unsent() { return unsent(); },
     onChange(fn) { listeners.add(fn); },
   };
 })();
 
-// ---- 同期ダイアログ ----
+// ---- 設定の画面 ----
+/** The one word at the top of the 記入 screen. */
+function syncLabel() {
+  const s = TemplateSync.state;
+  if (!s.secret) return "この端末だけ";
+  if (TemplateSync.syncing) return "同期中";
+  if (s.lastError) return "同期失敗";
+  if (TemplateSync.unsent) return "未送信";
+  return s.lastSyncedAt ? "同期済み" : "未同期";
+}
+
 (() => {
-  const btn = document.getElementById("btn-sync");
-  const dialog = document.getElementById("sync-dialog");
-  const form = document.getElementById("sync-form");
   const secretField = document.getElementById("sync-secret");
-  const status = document.getElementById("sync-status");
-  const btnDisconnect = document.getElementById("btn-sync-disconnect");
   const $ = (id) => document.getElementById(id);
 
+  const clock = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
   function statusText() {
     const s = TemplateSync.state;
-    if (!s.secret) return "未設定（この端末の中だけに保存されています）";
+    if (!s.secret) return "まだ同期していません（この端末の中だけに保存されています）";
     if (TemplateSync.syncing) return "同期中…";
-    if (s.lastError) return s.lastError;
-    if (!TemplateSync.canEncrypt) return "未送信の入力があります";
-    if (s.lastSyncedAt) {
-      const d = new Date(s.lastSyncedAt);
-      return `同期済み（${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}）`;
-    }
-    return "未同期";
+    if (s.lastError) return s.stuck ? s.lastError : `${s.lastError}。30秒後に自動で再試行します`;
+    if (TemplateSync.unsent) return "未送信の入力があります";
+    return s.lastSyncedAt ? `同期済み（${clock(s.lastSyncedAt)}）` : "未同期";
   }
 
   /** When the 名簿 was last read from Comiru, and why not if that failed. */
   function rosterText(r) {
-    const when = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-    if (r.ok) return `名簿：${when(r.at)} に取り込み（${r.count}件）`;
-    return `名簿：取り込み失敗（${when(r.at)}）。${r.reason}${r.okAt ? `。最後の成功は ${when(r.okAt)}` : ""}`;
+    if (r.ok) return `${clock(r.at)} に取り込み（${r.count}件）`;
+    return `取り込み失敗（${clock(r.at)}）。${r.reason}${r.okAt ? `。最後の成功は ${clock(r.okAt)}` : ""}`;
+  }
+
+  /** What is going wrong, at the foot of the screen; nothing when all is well. */
+  function strip(roster) {
+    const s = TemplateSync.state;
+    if (s.secret && s.lastError) {
+      const [title, more] = s.lastError.replace(/（[^（]*）$/, "").split("。");
+      return s.stuck ? [title, more || "設定で直すまで、この端末の中に残しています", "設定", "settings"]
+        : [title, TemplateSync.syncing ? "再試行しています…" : "30秒後に自動で再試行します", "今すぐ再試行", "retry"];
+    }
+    if (roster && !roster.ok && FrameVault.today(roster.at) === FrameVault.today()) return ["名簿を取り込めませんでした", roster.reason, "設定", "settings"];
+    return null;
   }
 
   function refresh() {
     const s = TemplateSync.state;
     const roster = Roster.target(templates)?.imported;
-    btn.dataset.state = !s.secret ? "off" : s.lastError || (roster && !roster.ok) ? "error" : "on";
-    status.textContent = statusText();
-    $("roster-status").hidden = !roster;
+    $("sync-status").textContent = statusText();
+    $("roster-section").hidden = !roster;
     $("roster-status").textContent = roster ? rosterText(roster) : "";
-    btnDisconnect.hidden = !s.secret;
+    $("btn-sync-disconnect").hidden = !s.secret;
+    $("btn-sync-now").hidden = !s.secret;
+    const label = document.querySelector("#screen .sync-label");
+    if (label && ["entry", "text"].includes(document.body.dataset.screen)) label.textContent = syncLabel();
+    const says = strip(roster);
+    $("sync-strip").hidden = !says;
+    if (says) {
+      $("strip-title").textContent = says[0];
+      $("strip-about").textContent = says[1];
+      $("btn-strip").textContent = says[2];
+      $("btn-strip").dataset.does = says[3];
+    }
     refreshKey();
   }
 
-  btn.addEventListener("click", () => {
-    secretField.value = TemplateSync.state.secret;
-    refresh();
-    dialog.showModal();
+  /** Syncing waits while a field has the focus, and a tap on a button may leave it there. */
+  function syncNow() {
+    leaveInput();
+    return TemplateSync.sync();
+  }
+  $("btn-strip").addEventListener("click", () => { if ($("btn-strip").dataset.does === "settings") go("settings"); else syncNow(); });
+  $("btn-sync-now").addEventListener("click", async () => {
+    await syncNow();
+    if (!TemplateSync.syncing) showToast(TemplateSync.state.lastError || "同期しました");
   });
 
-  form.addEventListener("submit", async (e) => {
+  secretField.value = TemplateSync.state.secret;
+  $("sync-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const secret = secretField.value.trim();
     if (!secret) { showToast("合言葉を入力してください"); return; }
-    dialog.close();
+    leaveInput();
     await TemplateSync.configure(secret);
-    const err = TemplateSync.state.lastError;
-    showToast(err || "同期しました");
+    showToast(TemplateSync.state.lastError || "同期しました");
   });
-
-  document.getElementById("btn-sync-cancel").addEventListener("click", () => dialog.close());
-  btnDisconnect.addEventListener("click", () => {
+  $("btn-sync-disconnect").addEventListener("click", () => {
     if (!confirm("この端末の同期を解除しますか?\nこの端末のデータは消えません。")) return;
     TemplateSync.disconnect();
-    dialog.close();
+    secretField.value = "";
     showToast("同期を解除しました");
   });
 
@@ -590,7 +638,7 @@ const TemplateSync = (() => {
     $("btn-encrypt").disabled = !TemplateSync.canEncrypt;
     $("btn-key-replace").disabled = !TemplateSync.canReplaceKey;
     if (has && !(encrypted ? TemplateSync.canReplaceKey : TemplateSync.canEncrypt)) {
-      $("key-status").textContent += `。未送信の入力があるので、${encrypted ? "鍵の作り直し" : "切り替え"}はまだできません。この画面を閉じ、同期が終わってから開き直してください`;
+      $("key-status").textContent += `。未送信の入力があるので、${encrypted ? "鍵の作り直し" : "切り替え"}はまだできません。同期が終わると押せるようになります`;
     }
   }
 
@@ -601,9 +649,9 @@ const TemplateSync = (() => {
     wrong_secret: "合言葉が違います",
     no_data: "この端末には枠がないので、作り直せません。枠が見えている端末で行ってください",
   };
-  /** Run something slow with the dialogs shut: syncing waits while one is open. */
+  /** Run something slow, with no field left holding syncing up. */
   async function work(label, fn) {
-    dialog.close();
+    leaveInput();
     showToast(label);
     try { showToast(await fn()); } catch (e) { showToast(MESSAGES[e.code] || `できませんでした（${e.message}）`); }
     refresh();
@@ -632,7 +680,7 @@ const TemplateSync = (() => {
   $("btn-key-cancel").addEventListener("click", () => keyDialog.close());
   keyDialog.addEventListener("close", () => { $("key-code").textContent = ""; afterKeyNoted = null; });
   $("btn-key-copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("key-code").textContent); showToast("コピーしました ✓"); } catch { showToast("コピーに失敗しました"); }
+    try { await navigator.clipboard.writeText($("key-code").textContent); showToast("コピーしました"); } catch { showToast("コピーに失敗しました"); }
   });
 
   $("btn-key-new").addEventListener("click", async () => {
@@ -700,7 +748,6 @@ const TemplateSync = (() => {
     const picks = [...document.querySelectorAll("#restore-list input:checked")].map((x) => found[Number(x.value)]);
     if (picks.length === 0) { showToast("戻す枠を選んでください"); return; }
     restoreDialog.close();
-    dialog.close();
     TemplateSync.restore(picks, $("restore-day").value);
     showToast(`${picks.length}件を戻しました`);
   });

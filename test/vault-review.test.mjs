@@ -183,7 +183,7 @@ test("授業日のない枠も、転記済みになれば「過去」に入る",
 });
 test("画面の一覧：転記済みは「過去」にまとまり、書き足すと元の講に戻る", () => {
   const app = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  const code = app.slice(app.indexOf("const collapsedSavedGroups"), app.indexOf("function savedGroupNames"));
+  const code = app.slice(app.indexOf("const UNGROUPED"), app.indexOf("function savedGroupNames"));
   const group = new Function("FrameVault", `${code}; return groupedSavedInputs;`)(FrameVault);
   const old = FrameVault.markDone(entry("a", NAMES[0], "5", "文"));
   const now = { ...entry("b", NAMES[0], "5"), date: day() };
@@ -271,9 +271,11 @@ test("暗号化に使い捨てる値は、二度と同じにならない", async
   assert.equal(new Set(blobs).size, blobs.length);
 });
 test("画面の部品がそろっている", () => {
-  const [html, js] = ["index.html", "sync.js"].map((f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8"));
-  const ids = [...js.matchAll(/(?:\$|getElementById)\("([\w-]+)"\)/g)].map((m) => m[1]);
+  const [page, ...js] = ["index.html", "sync.js", "app.js"].map((f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8"));
+  const ids = [...js.join().matchAll(/(?:\$|getElementById)\("([\w-]+)"\)/g)].map((m) => m[1]);
   assert.ok(ids.length > 20);
+  // Some parts are drawn by app.js itself.
+  const html = page + js[1];
   for (const id of ids) assert.ok(html.includes(`id="${id}"`), id);
 });
 

@@ -1,3 +1,6 @@
+// 指導報告書のアプリ。One screen at a time: 一覧 → 記入 → 完成文, plus 過去 and 設定.
+// The rules for the text and for 「記入済み」 are in report.js, 過去 and 転記済み in
+// frame-vault.js, the list from Comiru in roster.js, and syncing with 設定 in sync.js.
 const STORAGE_KEY = "templateCopier.templates.v1";
 const BRACKET_RE = /【([^【】]*)】/g;
 const FIELD_RE = /〔([^〔〕]*)〕/g;
@@ -6,39 +9,28 @@ const LEGACY_TOKEN_RE = /\{\{slot:[a-zA-Z0-9-]+\}\}/;
 /** @typedef {{id:string,label:string,text:string}} Option */
 /** @typedef {{id:string,label:string,options:Option[]}} Slot */
 /** @typedef {{id:string,label:string,default:string}} Field */
-/** @typedef {{id:string,name:string,group?:string,values:Object<string,string>,selections:Object<string,string>,savedAt:number}} SavedInput */
+/** One 枠. `chosen` is explained in report.js.
+ * @typedef {{id:string,name:string,group?:string,date?:string,values:Object<string,string>,selections:Object<string,string>,chosen?:Object<string,boolean>,done?:{at:number,savedAt:number},lesson?:Object,savedAt:number}} SavedInput */
 /** @typedef {{id:string,title:string,category:string,body:string,slots:Slot[],fields:Field[],savedInputs:SavedInput[],createdAt:number,updatedAt:number}} Template */
 
 /** @type {Template[]} */
 let templates = loadTemplates();
 
-/** Which option is currently selected per template+slot (transient, not persisted). Key: `${templateId}:${slotId}` -> optionId */
+/** Choices on the open 枠 (transient). Key: `${templateId}:${slotId}` -> optionId */
 const selections = new Map();
 
-/** What's currently typed into each free-input field (transient, not persisted). Key: `${templateId}:${fieldId}` -> text */
+/** What is typed on the open 枠 (transient). Key: `${templateId}:${fieldId}` -> text */
 const fieldValues = new Map();
 
-/** Which saved input a template is currently being edited against (transient). Key: templateId -> savedInputId */
+/** The 枠 being written in (transient). Key: templateId -> savedInputId */
 const editingSavedInput = new Map();
 
-/** Which cards are in "選択" mode, and what is ticked in each (transient).
- * Key: templateId -> Set of savedInputIds. A card is in selection mode exactly
- * while it has an entry here, so leaving the mode is one delete. */
-const savedSelection = new Map();
-
-/** Group headings the user has folded shut (transient). Key: `${templateId}:${group}`.
- * Groups start open: they are few (one per 講) and the point is to see who is in each. */
-const collapsedSavedGroups = new Set();
-
 const UNGROUPED = "";
-/** Entries whose 授業日 is over or that are already in Comiru, whatever their group. Starts folded, unlike the others. */
+/** 枠 whose 授業日 is over or that are already in Comiru, whatever their 講. */
 const PAST_GROUP = "__past__";
-const isGroupOpen = (key) => collapsedSavedGroups.has(key) === key.endsWith(`:${PAST_GROUP}`);
 const bucketOf = (s, t) => (FrameVault.inPast(s) || (t && Roster.isHidden(t, s)) ? PAST_GROUP : (s.group || "").trim());
-/** 「すべて選択」 must not reach entries that are folded away in 過去. */
-const selectableInputs = (t) => t.savedInputs.filter((s) => bucketOf(s, t) !== PAST_GROUP || isGroupOpen(`${t.id}:${PAST_GROUP}`));
 
-/** Saved inputs bucketed by group, groups in natural order (4講 < 5講 < 10講), then ungrouped, then past. */
+/** 枠 bucketed by 講 in natural order (4講 < 5講 < 10講), then without one, then past. */
 function groupedSavedInputs(list, t) {
   const buckets = new Map();
   for (const s of list) {
@@ -60,19 +52,15 @@ function savedGroupNames(t) {
     .sort((a, b) => a.localeCompare(b, "ja", { numeric: true }));
 }
 
-const grid = document.getElementById("template-grid");
-const emptyState = document.getElementById("empty-state");
-const searchInput = document.getElementById("search");
-const categoryFilter = document.getElementById("category-filter");
-const categoryList = document.getElementById("category-list");
+const screenEl = document.getElementById("screen");
+const settingsEl = document.getElementById("settings");
+const toast = document.getElementById("toast");
 
 const dialog = document.getElementById("template-dialog");
 const form = document.getElementById("template-form");
 const dialogTitle = document.getElementById("dialog-title");
 const fieldId = document.getElementById("template-id");
-const btnDeleteTemplate = document.getElementById("btn-delete-template");
 const fieldTitle = document.getElementById("field-title");
-const fieldCategory = document.getElementById("field-category");
 const fieldBody = document.getElementById("field-body");
 const btnMakeSlot = document.getElementById("btn-make-slot");
 const slotsEditor = document.getElementById("slots-editor");
@@ -86,8 +74,6 @@ const insertExistingRow = document.getElementById("insert-existing-row");
 const existingFieldSelect = document.getElementById("existing-field-select");
 const btnInsertExistingField = document.getElementById("btn-insert-existing-field");
 const bodyPreview = document.getElementById("body-preview");
-
-const toast = document.getElementById("toast");
 
 /** Maps a slot's id to the exact `【label】` text currently written into fieldBody, so a
  * label rename or slot removal can find-and-replace the right spot precisely. */
@@ -172,28 +158,12 @@ function uid() {
   return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
 }
 
+let toastTimer = null;
 function showToast(message) {
   toast.textContent = message;
   toast.hidden = false;
-  toast.style.animation = "none";
-  void toast.offsetWidth;
-  toast.style.animation = "";
-  setTimeout(() => { toast.hidden = true; }, 1800);
-}
-
-function getCategories() {
-  return [...new Set(templates.map((t) => t.category).filter(Boolean))].sort();
-}
-
-function renderCategoryOptions() {
-  const categories = getCategories();
-  const currentFilter = categoryFilter.value;
-
-  categoryFilter.innerHTML = '<option value="">すべてのカテゴリ</option>' +
-    categories.map((c) => `<option value="${escapeAttr(c)}">${escapeHtml(c)}</option>`).join("");
-  categoryFilter.value = categories.includes(currentFilter) ? currentFilter : "";
-
-  categoryList.innerHTML = categories.map((c) => `<option value="${escapeAttr(c)}"></option>`).join("");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 2200);
 }
 
 function escapeHtml(str) {
@@ -213,18 +183,9 @@ function autoGrowTextarea(el) {
   el.style.height = `${el.scrollHeight + borders}px`;
 }
 
-function formatSavedAt(ts) {
-  const d = new Date(ts);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function optionLabel(o, i) { return o.label.trim() || `選択肢${i + 1}`; }
-function slotLabel(s, i) { return s.label.trim() || `分岐${i + 1}`; }
-function fieldLabel(f, i) { return f.label.trim() || `入力欄${i + 1}`; }
 
 /** Order slots / fields the way they actually appear in the body text, so the
- * editor blocks and the card rows read top-to-bottom in the same order as the
+ * editor blocks read top-to-bottom in the same order as the
  * sentence they belong to. Anything whose placeholder is no longer in the body
  * (a stale entry, or a label that is still blank) sinks to the end, keeping its
  * previous relative position. */
@@ -271,13 +232,17 @@ function activeSavedInput(t) {
   return snap;
 }
 
-/** Write the card's current inputs straight into the saved input being edited (no explicit "overwrite" step). */
-function persistActiveSavedInput(t) {
+/** Write what is on screen into the 枠 being edited. `picked` is the choice just tapped, if any. */
+function persistActiveSavedInput(t, picked) {
   const snap = activeSavedInput(t);
   if (!snap) return null;
   const { values, selections: branchSelections } = captureCurrentState(t);
+  const decided = !!picked && !Report.isChosen(t, snap, picked);
   // Opening or leaving an entry is not an edit: it must not count as newer.
-  if (SyncMerge.sameContent(t, snap, { values, selections: branchSelections })) return snap;
+  if (!decided && SyncMerge.sameContent(t, snap, { values, selections: branchSelections })) return snap;
+  // From the first letter on, choices not made yet have to stay recognisable as such.
+  if (!snap.chosen && SyncMerge.isBlank(t, snap)) snap.chosen = {};
+  if (picked && snap.chosen) snap.chosen = { ...snap.chosen, [picked.id]: true };
   snap.values = values;
   snap.selections = branchSelections;
   // Always later than before, even if another device's clock was ahead.
@@ -286,13 +251,13 @@ function persistActiveSavedInput(t) {
   return snap;
 }
 
-/** Drop everything typed / chosen on a card, so it falls back to the template's defaults. */
+/** Drop everything typed / chosen on screen, so it falls back to the template's defaults. */
 function clearLiveInputs(t) {
   t.fields.forEach((f) => fieldValues.delete(`${t.id}:${f.id}`));
   t.slots.forEach((s) => selections.delete(`${t.id}:${s.id}`));
 }
 
-/** Load a saved input's values and branch choices into the card's live inputs. */
+/** Load a saved input's values and branch choices onto the screen. */
 function applySavedInput(t, snap) {
   t.fields.forEach((f) => {
     const v = snap.values[f.id];
@@ -301,88 +266,34 @@ function applySavedInput(t, snap) {
   t.slots.forEach((s) => {
     const optId = (snap.selections || {})[s.id];
     if (optId) selections.set(`${t.id}:${s.id}`, optId);
+    else selections.delete(`${t.id}:${s.id}`);
   });
 }
 
-// ---- 一時保存の選択モード ----
+// ---- 画面 ----
 
-/** The ticked ids on a card, or null when the card is not in selection mode. */
-function selectionOf(t) {
-  return savedSelection.get(t.id) || null;
-}
-
-function enterSelection(t) {
-  savedSelection.set(t.id, new Set());
-}
-
-function exitSelection(t) {
-  savedSelection.delete(t.id);
-}
-
-/** Load a saved input into the card and keep writing changes back to it. */
-function startEditingSavedInput(t, snap) {
-  flushAutoSave();
-  persistActiveSavedInput(t);
-  applySavedInput(t, snap);
-  editingSavedInput.set(t.id, snap.id);
-  render();
-  showToast(`「${snap.name}」を編集中です`);
-}
-
-/** Remove saved inputs, ending editing mode if the one being edited is among them. */
-function deleteSavedInputs(t, snaps) {
-  const ids = new Set(snaps.map((s) => s.id));
-  const editingId = editingSavedInput.get(t.id);
-  if (editingId && ids.has(editingId)) {
-    // Cancel first: a pending auto-save would otherwise write into a deleted snapshot.
-    cancelAutoSave();
-    editingSavedInput.delete(t.id);
-  }
-  t.savedInputs = t.savedInputs.filter((s) => !ids.has(s.id));
-  saveTemplates();
-}
-
-/** Selection only ever means "these saved inputs", so ids that no longer exist go. */
-function selectedSnapshots(t) {
-  const picked = selectionOf(t);
-  if (!picked) return [];
-  return t.savedInputs.filter((s) => picked.has(s.id));
-}
-
-// Typing should not hit localStorage on every keystroke, so edits to the active
-// saved input are written back on a short debounce (and flushed on blur/unload).
+// Typing should not hit localStorage on every keystroke, so it is written back on a short
+// debounce (and flushed on blur/unload).
 let autoSaveTimer = null;
 let autoSavePendingId = null;
-let autoSaveCard = null;
 
 function cancelAutoSave() {
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
   autoSaveTimer = null;
   autoSavePendingId = null;
-  autoSaveCard = null;
 }
 
 function flushAutoSave() {
   if (!autoSavePendingId) return;
   const t = templates.find((x) => x.id === autoSavePendingId);
-  const card = autoSaveCard;
   cancelAutoSave();
-  if (!t) return;
-  const snap = persistActiveSavedInput(t);
-  if (snap && card) {
-    const dateEl = card.querySelector(".saved-input-item.editing .saved-input-date");
-    if (dateEl) dateEl.textContent = formatSavedAt(snap.savedAt);
-  }
+  if (t) persistActiveSavedInput(t);
 }
 
-function scheduleAutoSave(t, card) {
+function scheduleAutoSave(t) {
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
   autoSavePendingId = t.id;
-  autoSaveCard = card || null;
-  autoSaveTimer = setTimeout(() => {
-    autoSaveTimer = null;
-    flushAutoSave();
-  }, 400);
+  autoSaveTimer = setTimeout(flushAutoSave, 400);
 }
 
 /** Replace every 【label】 placeholder in a body with an option's text, picked per-slot by `pickOption`. */
@@ -395,207 +306,332 @@ function resolveWithSlots(bodyStr, slotsArr, pickOption) {
   });
 }
 
-/** Replace every 〔label〕 placeholder in a body with whatever's currently typed for that field. */
-function resolveWithFields(bodyStr, fieldsArr, templateId) {
-  return bodyStr.replace(FIELD_RE, (match, label) => {
-    const field = fieldsArr.find((f) => (f.label || "").trim() === label.trim());
-    if (!field) return match;
-    const key = `${templateId}:${field.id}`;
-    return fieldValues.has(key) ? fieldValues.get(key) : (field.default || "");
-  });
+/** Where we are. Kept in the browser's history, so the phone's own back gesture works
+ * and a reload stays on the 枠 being written. */
+let view = history.state?.screen || { name: "list" };
+
+/** The ひな形 every 枠 here belongs to. Reading Comiru is stricter (Roster.target); the
+ * screen must not go empty because a second one exists. */
+function reportTemplate() {
+  return Roster.target(templates)
+    || [...templates].sort((a, b) => (b.title === "指導報告書") - (a.title === "指導報告書") || b.savedInputs.length - a.savedInputs.length)[0]
+    || null;
+}
+const currentEntry = (t) => (t && t.savedInputs.find((s) => s.id === view.id)) || null;
+
+function go(name, id) {
+  leaveInput();
+  const next = { name, ...(id ? { id } : {}), depth: (view.depth || 0) + 1 };
+  history.replaceState({ screen: { ...view, y: window.scrollY } }, "");
+  history.pushState({ screen: next }, "");
+  show(next);
+  window.scrollTo(0, 0);
+}
+/** Back to where this screen was opened from; to 一覧 when it was not opened from here. */
+function goBack() {
+  leaveInput();
+  if (view.depth) { history.back(); return; }
+  const next = { name: view.name === "text" ? "entry" : "list", ...(view.name === "text" ? { id: view.id } : {}) };
+  history.replaceState({ screen: next }, "");
+  show(next);
+}
+function show(next) {
+  view = next;
+  const t = reportTemplate();
+  if (t) openEntry(t);
+  render();
+}
+window.addEventListener("popstate", (e) => {
+  leaveInput();
+  const next = e.state?.screen || { name: "list" };
+  show(next);
+  window.scrollTo(0, next.y || 0);
+});
+
+/** Finish with whatever is being typed: written down, and out of the way of syncing. */
+function leaveInput() {
+  flushAutoSave();
+  const el = document.activeElement;
+  if (el && el !== document.body && !el.closest("dialog")) el.blur();
 }
 
-/** The text a saved input copies: resolved from its own stored values and branch
- * choices, not from whatever happens to be typed on the card right now. */
-function resolveSavedBody(t, snap) {
-  const withSlots = resolveWithSlots(t.body, t.slots, (slot) => {
-    const optId = (snap.selections || {})[slot.id];
-    // Same fallback as the card: an option that no longer exists means the first one.
-    return slot.options.find((o) => o.id === optId) || slot.options[0];
-  });
-  return withSlots.replace(FIELD_RE, (match, label) => {
-    const field = t.fields.find((f) => (f.label || "").trim() === label.trim());
-    if (!field) return match;
-    const v = (snap.values || {})[field.id];
-    return v !== undefined ? v : (field.default || "");
-  });
+/** Make the 枠 on screen the one that typing goes into, and no other. */
+function openEntry(t) {
+  const snap = view.name === "entry" ? currentEntry(t) : null;
+  if (editingSavedInput.get(t.id) === (snap ? snap.id : undefined)) return;
+  editingSavedInput.delete(t.id);
+  clearLiveInputs(t);
+  if (!snap) return;
+  applySavedInput(t, snap);
+  editingSavedInput.set(t.id, snap.id);
 }
 
-function resolveBody(t) {
-  const withSlots = resolveWithSlots(t.body, t.slots, (slot) => {
-    const optId = selectedOptionId(t.id, slot);
-    return slot.options.find((o) => o.id === optId);
-  });
-  return resolveWithFields(withSlots, t.fields, t.id);
+const WEEK = "日月火水木金土";
+function dayLabel(day) {
+  const [y, m, d] = day.split("-").map(Number);
+  return `${m}月${d}日（${WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`;
+}
+const lessonLabel = (s) => [s.lesson?.grade, s.lesson?.subjects].filter(Boolean).join("　");
+const subLabel = (s) => [FrameVault.isPast(s) ? dayLabel(FrameVault.dateOf(s)) : "", (s.group || "").trim(), [s.lesson?.grade, s.lesson?.subjects].filter(Boolean).join(" ")].filter(Boolean).join("　");
+/** ＊予習＊ is shown as 予習. */
+const optionName = (o, i) => (o.label.trim() || `選択肢${i + 1}`).replace(/^[＊*]+|[＊*]+$/g, "");
+
+// ---- 一覧と過去 ----
+/** One 枠 as a row. `mark` is what to say about it; `due` when something is left to do. */
+function rowHtml(s, mark, due) {
+  const about = lessonLabel(s);
+  return `<button type="button" class="row" data-open="${escapeAttr(s.id)}">
+    <span class="row-main"><span class="row-name">${escapeHtml(s.name)}</span>
+      ${about ? `<span class="row-about">${escapeHtml(about)}</span>` : ""}
+      ${Roster.isGone(s) ? `<span class="row-about">担当から外れました</span>` : ""}</span>
+    <span class="mark${due ? " is-due" : ""}">${mark}</span>
+  </button>`;
+}
+function komaHtml(group, items, row) {
+  const at = items.map((s) => s.lesson).find((l) => l && l.start && l.end);
+  return `<section class="koma">
+    <div class="koma-head"><h2>${escapeHtml(group || "講なし")}</h2>${at ? `<p>${escapeHtml(`${at.start}〜${at.end}`)}</p>` : ""}</div>
+    <div class="koma-rows">${items.map(row).join("")}</div>
+  </section>`;
 }
 
-function render() {
-  renderCategoryOptions();
+function listHtml(t) {
+  const today = FrameVault.today();
+  const byDay = new Map([[today, []]]);
+  const past = [];
+  for (const s of t ? t.savedInputs : []) {
+    if (bucketOf(s, t) === PAST_GROUP) { past.push(s); continue; }
+    const day = FrameVault.dateOf(s) || "";
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(s);
+  }
+  // Today counts everyone on the list, also those already transcribed and moved to 過去.
+  const all = (t ? t.savedInputs : []).filter((s) => FrameVault.dateOf(s) === today && !Roster.isGone(s));
+  const written = all.filter((s) => FrameVault.isDone(s) || Report.status(t, s) === "記入済み").length;
+  const left = past.filter((s) => !FrameVault.isDone(s) && !SyncMerge.isBlank(t, s)).length;
+  const row = (s) => { const mark = Report.status(t, s); return rowHtml(s, mark, mark !== "記入済み"); };
+  // Today first, then days to come, and last the ones from before 枠 had a day.
+  const days = [...byDay].sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b));
+  const rows = days.map(([day, items]) => `
+    ${day === today ? "" : `<h2 class="day">${day ? dayLabel(day) : "日付不明"}</h2>`}
+    ${groupedSavedInputs(items, t).map(([g, list]) => komaHtml(g, list, row)).join("")}`).join("");
+  const none = !t ? "まだひな形がありません。設定で同期するか、書き出したファイルを読み込んでください。"
+    : byDay.get(today).length ? "" : all.length ? "今日の枠はすべて転記済みです。" : "今日の枠はまだありません。";
+  return `
+    <header class="list-head"><h1>${dayLabel(today)}</h1>${all.length ? `<p>記入済み　${written} / ${all.length} 人</p>` : ""}</header>
+    ${none ? `<p class="empty">${none}</p>` : ""}
+    ${rows}
+    <nav class="links">
+      ${t ? `<button type="button" class="link" data-act="add">枠を足す</button>` : ""}
+      <button type="button" class="link" data-go="past">過去${left ? `<span class="mark is-due">未転記 ${left}</span>` : ""}</button>
+      <button type="button" class="link" data-go="settings">設定</button>
+    </nav>`;
+}
 
-  const query = searchInput.value.trim().toLowerCase();
-  const category = categoryFilter.value;
-
-  const matchesQuery = (t) => {
-    if (!query) return true;
-    if (t.title.toLowerCase().includes(query)) return true;
-    if (resolveBody(t).toLowerCase().includes(query)) return true;
-    if (t.slots.some((s) => s.options.some((o) => o.text.toLowerCase().includes(query) || o.label.toLowerCase().includes(query)))) return true;
-    return t.fields.some((f) => f.label.toLowerCase().includes(query));
+function pastHtml(t) {
+  const past = (t ? t.savedInputs : []).filter((s) => bucketOf(s, t) === PAST_GROUP);
+  const days = new Map();
+  for (const s of past) {
+    const day = FrameVault.dateOf(s) || "";
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(s);
+  }
+  const row = (s) => {
+    const due = !FrameVault.isDone(s) && !SyncMerge.isBlank(t, s);
+    return rowHtml(s, FrameVault.isDone(s) ? "転記済み" : due ? "未転記" : "未記入", due);
   };
-
-  const filtered = templates
-    .filter((t) => !category || t.category === category)
-    .filter(matchesQuery)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-
-  emptyState.hidden = templates.length > 0;
-  grid.hidden = templates.length === 0;
-
-  grid.innerHTML = filtered.map((t) => {
-    // Resolve the display labels first (they depend on the stored index), then
-    // lay the rows out in the order the placeholders appear in the body.
-    const slotRows = sortByBodyOrder(
-      t.slots.map((s, si) => ({ slot: s, name: slotLabel(s, si) })),
-      t.body,
-      (x) => `【${x.name}】`
-    ).map(({ slot: s, name }) => {
-      const activeId = selectedOptionId(t.id, s);
-      const pills = s.options.map((o, oi) => `
-        <button type="button" class="branch-tab ${o.id === activeId ? "active" : ""}" data-id="${t.id}" data-slot="${s.id}" data-option="${o.id}">${escapeHtml(optionLabel(o, oi))}</button>
-      `).join("");
-      return `<div class="branch-tabs"><span class="branch-tabs-label">${escapeHtml(name)}</span>${pills}</div>`;
-    }).join("");
-
-    const fieldRows = sortByBodyOrder(
-      t.fields.map((f, fi) => ({ field: f, name: fieldLabel(f, fi) })),
-      t.body,
-      (x) => `〔${x.name}〕`
-    ).map(({ field: f, name }) => {
-      const key = `${t.id}:${f.id}`;
-      const val = fieldValues.has(key) ? fieldValues.get(key) : f.default;
-      return `<div class="field-row">
-        <span class="field-row-label">${escapeHtml(name)}</span>
-        <textarea class="field-input" rows="1" data-id="${t.id}" data-field="${f.id}" placeholder="入力してください">${escapeHtml(val)}</textarea>
-      </div>`;
-    }).join("");
-
-    const hasSavableState = t.fields.length > 0 || t.slots.length > 0;
-    const editingSnap = activeSavedInput(t);
-
-    const picked = selectionOf(t);
-    const selecting = !!picked;
-    // Shown in the order they were added (new ones at the bottom). Editing or
-    // renaming must never move a row — only grouping changes where it appears.
-    const sortedSavedInputs = t.savedInputs;
-
-    const savedItemHtml = (s) => {
-      const isEditing = !!editingSnap && editingSnap.id === s.id;
-      const ticked = selecting && picked.has(s.id);
-      // While selecting, the whole row is the tap target — the per-row buttons
-      // would only compete with it.
-      return `
-        <li class="saved-input-item${isEditing ? " editing" : ""}${selecting ? " selectable" : ""}${ticked ? " picked" : ""}"${selecting ? ` data-id="${t.id}" data-saved-id="${escapeAttr(s.id)}"` : ""}>
-          ${selecting ? `<span class="saved-input-tick" aria-hidden="true">${ticked ? "☑" : "☐"}</span>` : ""}
-          <span class="saved-input-name">${escapeHtml(s.name)}</span>
-          ${isEditing ? `<span class="saved-input-badge">編集中</span>` : ""}
-          ${FrameVault.isDone(s) && !isEditing ? `<span class="saved-input-badge">転記済み</span>` : ""}
-          ${Roster.isGone(s) ? `<span class="saved-input-badge">担当から外れました</span>` : ""}
-          <span class="saved-input-date">${formatSavedAt(s.savedAt)}</span>
-          ${selecting ? "" : `
-          <div class="saved-input-actions">
-            <button type="button" class="btn-copy-saved" data-id="${t.id}" data-saved-id="${escapeAttr(s.id)}">コピー</button>
-            ${isEditing
-              ? `<button type="button" class="btn-stop-editing" data-id="${t.id}">編集を終える</button>`
-              : `<button type="button" class="btn-edit-saved" data-id="${t.id}" data-saved-id="${escapeAttr(s.id)}">編集</button>`}
-            <button type="button" class="btn-delete-saved" data-id="${t.id}" data-saved-id="${escapeAttr(s.id)}">削除</button>
-          </div>`}
-        </li>
-      `;
-    };
-
-    // Cards whose saved inputs carry no group keep the plain flat list; headings
-    // only appear once something is actually grouped.
-    const usesGroups = t.savedInputs.some((s) => bucketOf(s, t));
-    let savedInputsHtml = "";
-    if (sortedSavedInputs.length > 0 && !usesGroups) {
-      savedInputsHtml = `<ul class="saved-inputs-list">${sortedSavedInputs.map(savedItemHtml).join("")}</ul>`;
-    } else if (sortedSavedInputs.length > 0) {
-      savedInputsHtml = groupedSavedInputs(sortedSavedInputs, t).map(([g, items]) => {
-        const key = `${t.id}:${g}`;
-        const hasEditing = !!editingSnap && items.some((s) => s.id === editingSnap.id);
-        const open = isGroupOpen(key) || hasEditing;
-        return `
-          <div class="saved-group">
-            <button type="button" class="saved-group-head" data-id="${t.id}" data-group="${escapeAttr(g)}" aria-expanded="${open}">
-              <span class="saved-group-caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
-              <span class="saved-group-name">${escapeHtml(g === PAST_GROUP ? "過去" : g || "未分類")}</span>
-              <span class="saved-group-count">${items.length}</span>
-            </button>
-            ${open ? `<ul class="saved-inputs-list">${items.map(savedItemHtml).join("")}</ul>` : ""}
-          </div>`;
-      }).join("");
-    }
-
-    const pickedCount = selecting ? selectedSnapshots(t).length : 0;
-    const allPicked = pickedCount > 0 && pickedCount >= selectableInputs(t).length;
-    const selectionBar = `
-      <div class="saved-selection-bar">
-        <button type="button" class="btn-toggle-all-selected" data-id="${t.id}">${allPicked ? "すべて解除" : "すべて選択"}</button>
-        <span class="saved-selection-count">${pickedCount > 0 ? `${pickedCount}件選択中` : "選んでください"}</span>
-        ${pickedCount === 1 ? `
-          <button type="button" class="btn-edit-selected" data-id="${t.id}">編集</button>
-          <button type="button" class="btn-rename-selected" data-id="${t.id}">名前・グループ</button>
-        ` : ""}
-        <button type="button" class="btn-delete-selected" data-id="${t.id}"${pickedCount === 0 ? " disabled" : ""}>削除</button>
-        <button type="button" class="btn-exit-selection" data-id="${t.id}">やめる</button>
-      </div>
-    `;
-
-    const savedInputsRow = hasSavableState ? `
-      <div class="saved-inputs-row">
-        ${savedInputsHtml}
-        ${selecting ? selectionBar : `
-          <div class="saved-inputs-actions">
-            <button type="button" class="btn-save-inputs" data-id="${t.id}">${editingSnap ? "＋ 別名で保存" : "＋ この内容を保存"}</button>
-            ${t.savedInputs.length > 0 ? `<button type="button" class="btn-start-selection" data-id="${t.id}">選択</button>` : ""}
-          </div>
-        `}
-      </div>
-      ${editingSnap || selecting ? "" : `<button type="button" class="btn-clear-inputs" data-id="${t.id}">入力をクリア</button>`}
-    ` : "";
-
-    return `
-      <article class="template-card${editingSnap ? " editing" : ""}" data-id="${t.id}">
-        <div class="card-top">
-          <h3 class="card-title">${escapeHtml(t.title)}</h3>
-        </div>
-        ${t.category ? `<span class="card-category">${escapeHtml(t.category)}</span>` : ""}
-        ${editingSnap ? `<div class="editing-banner">「${escapeHtml(editingSnap.name)}」を編集中<span class="editing-banner-hint">変更は自動で保存されます</span></div>` : ""}
-        ${slotRows}
-        ${fieldRows}
-        ${savedInputsRow}
-        <p class="card-preview" data-id="${t.id}" title="タップで全文を表示">${escapeHtml(resolveBody(t))}</p>
-        <div class="card-actions">
-          <button class="btn btn-primary btn-copy" data-id="${t.id}">コピー</button>
-          <button class="btn btn-ghost btn-preview" data-id="${t.id}">プレビュー</button>
-          <button class="btn btn-ghost btn-edit" data-id="${t.id}">編集</button>
-        </div>
-      </article>
-    `;
-  }).join("");
-
-  grid.querySelectorAll(".field-input").forEach(autoGrowTextarea);
+  const byKoma = (items) => {
+    const groups = new Map();
+    for (const s of items) { const g = (s.group || "").trim(); groups.set(g, [...(groups.get(g) || []), s]); }
+    return [...groups].sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b, "ja", { numeric: true }));
+  };
+  return `
+    ${headHtml("時間割", "過去")}
+    <p class="note">転記済みの枠と空の枠は、授業日から${FrameVault.KEEP_DAYS}日で消えます。書いてあって転記していない枠は消えません。</p>
+    ${past.length ? "" : `<p class="empty">まだありません。</p>`}
+    ${[...days].sort(([a], [b]) => b.localeCompare(a)).map(([day, items]) => `
+      <h2 class="day">${day ? dayLabel(day) : "日付不明"}</h2>
+      ${byKoma(items).map(([g, list]) => komaHtml(g, list, row)).join("")}`).join("")}`;
 }
 
-// ---- Dialog: body + slot editing ----
+function headHtml(back, title, withSync) {
+  return `<header class="head">
+    <button type="button" class="link" data-act="back">${back}</button>
+    <h1>${escapeHtml(title)}</h1>
+    <span class="sync-label">${withSync ? syncText() : ""}</span>
+  </header>`;
+}
+/** sync.js loads after this file, so there is nothing to say on the very first draw. */
+const syncText = () => (typeof syncLabel === "function" ? syncLabel() : "");
+
+// ---- 記入 ----
+function entryHtml(t, s) {
+  const rows = Report.parts(t).map((p) => {
+    if (p.slot) {
+      const name = escapeHtml(p.slot.label.trim());
+      return `<div class="choice" role="radiogroup" aria-label="${name}"><span class="label">${name}</span>
+        <div class="options">${p.slot.options.map((o, i) => `<button type="button" role="radio" class="option" data-slot="${escapeAttr(p.slot.id)}" data-option="${escapeAttr(o.id)}"><span>${escapeHtml(optionName(o, i))}</span></button>`).join("")}</div></div>`;
+    }
+    const f = p.field;
+    const name = escapeHtml(f.label.trim());
+    const value = fieldValues.get(`${t.id}:${f.id}`) ?? Report.valueOf(s, f);
+    // The placeholder is what lets field.css tell an empty field from a filled one.
+    return `<label class="field${p.long ? " is-long" : ""}${p.switch ? " is-switched" : ""}" data-for="${escapeAttr(f.id)}">
+      <span class="label${p.switch ? " is-hidden" : ""}">${name}</span>
+      <textarea class="fill" rows="1" data-field="${escapeAttr(f.id)}" placeholder=" "${p.long ? "" : ` enterkeyhint="next"`}>${escapeHtml(value)}</textarea></label>`;
+  }).join("");
+  return `
+    ${headHtml("時間割", s.name, true)}
+    <p class="sub"><span>${escapeHtml(subLabel(s))}${Roster.isGone(s) ? "　担当から外れました" : ""}</span><span id="entry-status"></span></p>
+    <div class="sheet">${rows}</div>
+    <footer class="foot">
+      <button type="button" class="link is-quiet" data-act="edit">名前・講を直す</button>
+      <button type="button" class="link is-main" data-go="text" id="btn-text">完成文を見る</button>
+    </footer>`;
+}
+/** Bring choices, 状態 and what they switch on up to date without touching the fields,
+ * so neither the caret nor the phone's keyboard goes away. */
+function refreshEntry(t) {
+  const s = currentEntry(t);
+  if (!s || view.name !== "entry") return;
+  const live = { ...s, ...captureCurrentState(t) };
+  if (!s.chosen && SyncMerge.isBlank(t, s)) live.chosen = {};
+  for (const b of screenEl.querySelectorAll(".option")) {
+    const slot = t.slots.find((x) => x.id === b.dataset.slot);
+    b.setAttribute("aria-checked", String(Report.isChosen(t, live, slot) && Report.optionOf(live, slot).id === b.dataset.option));
+  }
+  for (const row of screenEl.querySelectorAll(".field")) {
+    row.hidden = !Report.isUsed(t, live, t.fields.find((f) => f.id === row.dataset.for));
+  }
+  const status = Report.status(t, live);
+  document.getElementById("entry-status").textContent = FrameVault.isDone(s) ? "転記済み" : status;
+  document.getElementById("btn-text").classList.toggle("is-quiet", status !== "記入済み");
+  screenEl.querySelector(".sync-label").textContent = syncText();
+}
+
+// ---- 完成文 ----
+function textHtml(t, s) {
+  const headings = new Set(t.slots.map((x) => x.label.trim()));
+  const lines = Report.text(t, s).split("\n").map((line) => {
+    const isHead = /^[◇・]/.test(line) || headings.has(line.replace(/[【】]/g, "").trim());
+    return `<p${isHead ? ` class="is-head"` : ""}>${escapeHtml(line) || "<br>"}</p>`;
+  }).join("");
+  const missing = Report.missing(t, s);
+  const done = FrameVault.isDone(s);
+  return `
+    ${headHtml("記入に戻る", s.name, true)}
+    <p class="sub"><span>${escapeHtml(subLabel(s))}</span><span>${done ? "転記済み" : Report.status(t, s)}</span></p>
+    <h2 class="text-title">完成文</h2>
+    ${missing.length ? `<p class="note is-due">まだの欄：${escapeHtml(missing.join("、"))}</p>` : ""}
+    <div class="text">${lines}</div>
+    <footer class="foot is-fixed">
+      <button type="button" class="link" data-act="done">${done ? "転記済みを外す" : "転記済みにする"}</button>
+      <button type="button" class="link is-main" data-act="copy">全文をコピー</button>
+    </footer>`;
+}
+
+let shownDay = "";
+function render() {
+  const t = reportTemplate();
+  const s = currentEntry(t);
+  if ((view.name === "entry" || view.name === "text") && !s) {
+    // Deleted here or on another device.
+    if (t) { editingSavedInput.delete(t.id); clearLiveInputs(t); }
+    view = { name: "list", depth: view.depth };
+    history.replaceState({ screen: view }, "");
+  }
+  // After a reload, or when the 枠 has only just arrived.
+  if (t) openEntry(t);
+  shownDay = FrameVault.today();
+  document.body.dataset.screen = view.name;
+  settingsEl.hidden = view.name !== "settings";
+  screenEl.hidden = view.name === "settings";
+  if (view.name === "settings") { refreshSettings(); return; }
+  const y = window.scrollY;
+  screenEl.innerHTML = view.name === "entry" ? entryHtml(t, s)
+    : view.name === "text" ? textHtml(t, s)
+      : view.name === "past" ? pastHtml(t) : listHtml(t);
+  if (view.name === "entry") {
+    refreshEntry(t);
+    screenEl.querySelectorAll(".fill").forEach(autoGrowTextarea);
+  }
+  if (window.scrollY !== y) window.scrollTo(0, y);
+}
+
+screenEl.addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  const t = reportTemplate();
+  if (!b) return;
+  if (b.dataset.open) { go("entry", b.dataset.open); return; }
+  if (b.dataset.go) { go(b.dataset.go, b.dataset.go === "text" ? view.id : undefined); return; }
+  if (b.dataset.act === "back") { goBack(); return; }
+  if (!t) return;
+  if (b.dataset.act === "add") { openSavedInputDialog(null); return; }
+  const s = currentEntry(t);
+  if (!s) return;
+  if (b.dataset.slot) {
+    const slot = t.slots.find((x) => x.id === b.dataset.slot);
+    selections.set(`${t.id}:${slot.id}`, b.dataset.option);
+    cancelAutoSave();
+    persistActiveSavedInput(t, slot);
+    refreshEntry(t);
+    screenEl.querySelectorAll(".field:not([hidden]) .fill").forEach(autoGrowTextarea);
+  } else if (b.dataset.act === "edit") {
+    leaveInput();
+    openSavedInputDialog(s);
+  } else if (b.dataset.act === "copy") {
+    try {
+      await navigator.clipboard.writeText(Report.text(t, s));
+      showToast("コピーしました");
+    } catch {
+      showToast("コピーできませんでした");
+    }
+  } else if (b.dataset.act === "done") {
+    const undo = FrameVault.isDone(s);
+    if (undo) delete s.done;
+    else Object.assign(s, FrameVault.markDone(s));
+    saveTemplates();
+    render();
+    showToast(undo ? "転記済みを外しました" : "転記済みにしました。「過去」に入ります");
+  }
+});
+
+// Typing must not redraw the screen (that would drop the caret mid-word).
+screenEl.addEventListener("input", (e) => {
+  const el = e.target;
+  const t = reportTemplate();
+  if (!t || !el.dataset.field) return;
+  autoGrowTextarea(el);
+  fieldValues.set(`${t.id}:${el.dataset.field}`, el.value);
+  scheduleAutoSave(t);
+  refreshEntry(t);
+});
+// Enter goes on to the next field, except where text is written at length.
+screenEl.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || !e.target.dataset.field || e.target.closest(".is-long")) return;
+  e.preventDefault();
+  const fields = [...screenEl.querySelectorAll(".field:not([hidden]) .fill")];
+  fields[fields.indexOf(e.target) + 1]?.focus();
+});
+// Do not leave a half-typed edit unwritten when focus leaves the field or the page goes away.
+screenEl.addEventListener("focusout", () => flushAutoSave());
+window.addEventListener("beforeunload", flushAutoSave);
+window.addEventListener("pagehide", flushAutoSave);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") { flushAutoSave(); return; }
+  // Left open overnight: yesterday's 枠 belong in 過去 now.
+  if (shownDay !== FrameVault.today() && view.name === "list") render();
+});
+
+// ---- ひな形の文面を直す ----
 
 function renderOptionRow(option, i) {
   const row = document.createElement("div");
   row.className = "slot-option-row";
   row.dataset.optionId = option.id;
   row.innerHTML = `
-    <input type="text" class="option-label" placeholder="選択肢${i + 1}" value="${escapeAttr(option.label)}" />
-    <input type="text" class="option-text" placeholder="テキスト" value="${escapeAttr(option.text)}" />
+    <input type="text" class="fill option-label" placeholder="選択肢${i + 1}" value="${escapeAttr(option.label)}" />
+    <input type="text" class="fill option-text" placeholder="テキスト" value="${escapeAttr(option.text)}" />
     <button type="button" class="btn-remove-option" title="この選択肢を削除">×</button>
   `;
   return row;
@@ -610,7 +646,7 @@ function renderSlotBlock(slot) {
   head.className = "slot-block-head";
   head.innerHTML = `
     <span class="block-order" title="本文に出てくる順番"></span>
-    <input type="text" class="slot-label" placeholder="分岐名 (例: 相手)" value="${escapeAttr(slot.label)}" />
+    <input type="text" class="fill slot-label" placeholder="分岐名 (例: 相手)" value="${escapeAttr(slot.label)}" />
     <button type="button" class="btn-remove-slot" title="この分岐を解除して本文に戻す">解除</button>
   `;
   block.appendChild(head);
@@ -654,11 +690,11 @@ function renderFieldBlock(field) {
   block.innerHTML = `
     <div class="slot-block-head">
       <span class="block-order" title="本文に出てくる順番"></span>
-      <input type="text" class="field-label" placeholder="入力欄名 (例: お客様名)" value="${escapeAttr(field.label)}" />
+      <input type="text" class="fill field-label" placeholder="入力欄名 (例: お客様名)" value="${escapeAttr(field.label)}" />
       <button type="button" class="btn-remove-field" title="この入力欄を解除して本文に戻す">解除</button>
     </div>
     <div class="slot-option-caption"><span>あらかじめ入れておく値 (省略可)</span></div>
-    <textarea class="field-default" rows="1" placeholder="空のままでもOK">${escapeHtml(field.default)}</textarea>
+    <textarea class="fill field-default" rows="1" placeholder="空のままでもOK">${escapeHtml(field.default)}</textarea>
   `;
   return block;
 }
@@ -724,7 +760,7 @@ function refreshPreview() {
     if (!f) return match;
     return f.default ? f.default : match;
   }).trim();
-  bodyPreview.textContent = resolved || "(本文を入力すると、ここにコピーされる内容が表示されます)";
+  bodyPreview.textContent = resolved || "（本文を入れると、ここに文が出ます）";
   reorderEditorBlocks();
   refreshEditorSections();
   refreshFieldSelect();
@@ -976,29 +1012,25 @@ btnInsertExistingField.addEventListener("click", () => {
 });
 
 function openDialogForNew() {
-  dialogTitle.textContent = "新規テンプレート";
+  dialogTitle.textContent = "ひな形を作る";
   fieldId.value = "";
   fieldTitle.value = "";
-  fieldCategory.value = "";
   fieldBody.value = "";
   rememberedSelection = null;
   slotBrackets.clear();
   fieldBrackets.clear();
   setSlotBlocks([]);
   setFieldBlocks([]);
-  btnDeleteTemplate.hidden = true;
   dialog.showModal();
-  fieldTitle.focus();
   refreshPreview();
 }
 
 function openDialogForEdit(id) {
   const t = templates.find((x) => x.id === id);
   if (!t) return;
-  dialogTitle.textContent = "テンプレートを編集";
+  dialogTitle.textContent = "ひな形の文面を直す";
   fieldId.value = t.id;
   fieldTitle.value = t.title;
-  fieldCategory.value = t.category;
   fieldBody.value = t.body;
   rememberedSelection = null;
   slotBrackets.clear();
@@ -1009,9 +1041,7 @@ function openDialogForEdit(id) {
   const clonedFields = t.fields.map((f) => ({ ...f }));
   clonedFields.forEach((f) => fieldBrackets.set(f.id, `〔${f.label}〕`));
   setFieldBlocks(clonedFields);
-  btnDeleteTemplate.hidden = false;
   dialog.showModal();
-  fieldTitle.focus();
   refreshPreview();
 }
 
@@ -1065,7 +1095,6 @@ form.addEventListener("submit", () => {
   const now = Date.now();
   const id = fieldId.value;
   const title = fieldTitle.value.trim();
-  const category = fieldCategory.value.trim();
   const body = fieldBody.value;
   const slots = collectSlotsFromEditor();
   const fields = collectFieldsFromEditor();
@@ -1076,14 +1105,13 @@ form.addEventListener("submit", () => {
     const t = templates.find((x) => x.id === id);
     if (t) {
       t.title = title;
-      t.category = category;
       t.body = body;
       t.slots = slots;
       t.fields = fields;
       t.updatedAt = now;
     }
   } else {
-    templates.push({ id: uid(), title, category, body, slots, fields, savedInputs: [], createdAt: now, updatedAt: now });
+    templates.push({ id: uid(), title, category: "", body, slots, fields, savedInputs: [], createdAt: now, updatedAt: now });
   }
 
   saveTemplates();
@@ -1092,432 +1120,75 @@ form.addEventListener("submit", () => {
 
 document.getElementById("btn-cancel").addEventListener("click", () => dialog.close());
 
-// Deleting a template lives inside its edit dialog rather than on the card: a
-// template is hard to rebuild, so it should never be one stray tap away.
-btnDeleteTemplate.addEventListener("click", () => {
-  const t = templates.find((x) => x.id === fieldId.value);
-  if (!t) return;
-  const savedNote = t.savedInputs.length > 0 ? `\n保存した入力${t.savedInputs.length}件も一緒に消えます。` : "";
-  if (!confirm(`テンプレート「${t.title}」を削除しますか?${savedNote}\nこの操作は取り消せません。`)) return;
-  if (editingSavedInput.has(t.id)) cancelAutoSave();
-  editingSavedInput.delete(t.id);
-  savedSelection.delete(t.id);
-  templates = templates.filter((x) => x.id !== t.id);
-  saveTemplates();
-  dialog.close();
-  render();
-  showToast(`「${t.title}」を削除しました`);
-});
-
-// A normal click creates immediately. A hold offers the same action and JSON import.
-function setupCreateButton() {
-  const button = document.getElementById("btn-new");
-  const menu = document.getElementById("create-menu");
-  const create = document.getElementById("btn-create-template");
-  const hintKey = "templateCopier.createHintSeen.v1";
-  let press = null;
-  let ignoreClick = false;
-
-  function finishPress() {
-    if (!press) return;
-    clearTimeout(press.timer);
-    press = null;
-  }
-
-  function setMenuOpen(open) {
-    menu.hidden = !open;
-    button.setAttribute("aria-expanded", String(open));
-    document.querySelector(".app-header").inert = open;
-    document.querySelector("main").inert = open;
-    (open ? create : button).focus({ preventScroll: true });
-  }
-
-  function showChoices() {
-    finishPress();
-    ignoreClick = true; // Releasing the hold may also generate a click on the +.
-    toast.hidden = true;
-    setMenuOpen(true);
-    try { localStorage.setItem(hintKey, "1"); } catch { /* storage unavailable */ }
-  }
-
-  button.addEventListener("pointerdown", (e) => {
-    if (!e.isPrimary || e.button !== 0) return;
-    ignoreClick = false;
-    if (!menu.hidden) return;
-    press = { x: e.clientX, y: e.clientY, timer: setTimeout(showChoices, 500) };
-  });
-  button.addEventListener("pointermove", (e) => {
-    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) {
-      finishPress();
-      ignoreClick = true;
-    }
-  });
-  for (const event of ["pointerup", "pointercancel", "pointerleave"]) {
-    button.addEventListener(event, finishPress);
-  }
-  window.addEventListener("blur", finishPress);
-  button.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    if (menu.hidden) showChoices();
-  });
-  button.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowDown") return;
-    e.preventDefault();
-    showChoices();
-  });
-  button.addEventListener("click", (e) => {
-    if (e.detail && ignoreClick) return;
-    if (!menu.hidden) return setMenuOpen(false);
-    openDialogForNew();
-    dialog.addEventListener("close", () => {
-      try {
-        if (localStorage.getItem(hintKey)) return;
-        localStorage.setItem(hintKey, "1");
-        showToast("長押しで読み込みもできます");
-      } catch { /* The hint is optional when storage is unavailable. */ }
-    }, { once: true });
-  });
-  menu.addEventListener("click", (e) => {
-    if (e.target === menu) setMenuOpen(false);
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !menu.hidden) setMenuOpen(false);
-  });
-  create.addEventListener("click", () => {
-    setMenuOpen(false);
-    openDialogForNew();
-  });
-  document.getElementById("btn-import").addEventListener("click", () => {
-    setMenuOpen(false);
-    document.getElementById("import-file").click();
-  });
-}
-
-setupCreateButton();
-document.getElementById("btn-new-empty").addEventListener("click", openDialogForNew);
-
-grid.addEventListener("click", async (e) => {
-  const target = e.target;
-  if (!(target instanceof HTMLElement)) return;
-
-  // In selection mode the whole row is the tap target, so the tap can land on any
-  // of its spans — resolve it before the data-id lookup the buttons rely on.
-  const row = target.closest(".saved-input-item.selectable");
-  if (row) {
-    const t = templates.find((x) => x.id === row.dataset.id);
-    const picked = t && selectionOf(t);
-    if (!picked) return;
-    const savedId = row.dataset.savedId;
-    if (picked.has(savedId)) picked.delete(savedId);
-    else picked.add(savedId);
-    render();
-    return;
-  }
-
-  const head = target.closest(".saved-group-head");
-  if (head) {
-    const key = `${head.dataset.id}:${head.dataset.group}`;
-    if (collapsedSavedGroups.has(key)) collapsedSavedGroups.delete(key);
-    else collapsedSavedGroups.add(key);
-    render();
-    return;
-  }
-
-  const id = target.dataset.id;
-  if (!id) return;
-
-  if (target.classList.contains("branch-tab")) {
-    const slotId = target.dataset.slot;
-    const optionId = target.dataset.option;
-    selections.set(`${id}:${slotId}`, optionId);
-    const t = templates.find((x) => x.id === id);
-    if (t) {
-      cancelAutoSave();
-      persistActiveSavedInput(t);
-    }
-    render();
-  } else if (target.classList.contains("btn-copy")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    try {
-      await navigator.clipboard.writeText(resolveBody(t));
-      showToast("コピーしました ✓");
-    } catch {
-      showToast("コピーに失敗しました");
-    }
-  } else if (target.classList.contains("btn-preview") || target.classList.contains("card-preview")) {
-    openPreviewDialog(id);
-  } else if (target.classList.contains("btn-edit")) {
-    openDialogForEdit(id);
-  } else if (target.classList.contains("btn-clear-inputs")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    const hasTypedValue = t.fields.some((f) => fieldValues.has(`${id}:${f.id}`));
-    const hasChangedBranch = t.slots.some((s) => selections.has(`${id}:${s.id}`));
-    if (!hasTypedValue && !hasChangedBranch) {
-      showToast("クリアする入力はありません");
-      return;
-    }
-    clearLiveInputs(t);
-    render();
-    showToast("入力をクリアしました");
-  } else if (target.classList.contains("btn-save-inputs")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    // The name starts blank on purpose: pre-filling it with the first field's text
-    // meant dismissing a suggestion that was almost never the name you wanted.
-    // Default to the group of whatever is being edited, so "別名で保存" stays in its 講.
-    openSavedInputDialog({ mode: "create", templateId: t.id, name: "", group: activeSavedInput(t)?.group || "" });
-  } else if (target.classList.contains("btn-start-selection")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    enterSelection(t);
-    render();
-  } else if (target.classList.contains("btn-exit-selection")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    exitSelection(t);
-    render();
-  } else if (target.classList.contains("btn-toggle-all-selected")) {
-    const t = templates.find((x) => x.id === id);
-    const picked = t && selectionOf(t);
-    if (!picked) return;
-    if (selectedSnapshots(t).length >= selectableInputs(t).length) picked.clear();
-    else selectableInputs(t).forEach((s) => picked.add(s.id));
-    render();
-  } else if (target.classList.contains("btn-delete-selected")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    const snaps = selectedSnapshots(t);
-    if (snaps.length === 0) return;
-    const what = snaps.length === 1 ? `「${snaps[0].name}」` : `選択した${snaps.length}件`;
-    if (!confirm(`保存した入力${what}を削除しますか?`)) return;
-    deleteSavedInputs(t, snaps);
-    exitSelection(t);
-    render();
-    showToast(`${what}を削除しました`);
-  } else if (target.classList.contains("btn-edit-selected")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    const snaps = selectedSnapshots(t);
-    if (snaps.length !== 1) return;
-    exitSelection(t);
-    startEditingSavedInput(t, snaps[0]);
-  } else if (target.classList.contains("btn-rename-selected")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    const snaps = selectedSnapshots(t);
-    if (snaps.length !== 1) return;
-    exitSelection(t);
-    render();
-    openSavedInputDialog({ mode: "edit", templateId: t.id, savedId: snaps[0].id, name: snaps[0].name, group: snaps[0].group || "" });
-  } else if (target.classList.contains("btn-copy-saved")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    // A half-typed edit belongs in the saved input before we read it back out.
-    flushAutoSave();
-    const snap = t.savedInputs.find((s) => s.id === target.dataset.savedId);
-    if (!snap) return;
-    try {
-      await navigator.clipboard.writeText(resolveSavedBody(t, snap));
-      showToast(`「${snap.name}」をコピーしました ✓`);
-    } catch {
-      showToast("コピーに失敗しました");
-    }
-  } else if (target.classList.contains("btn-delete-saved")) {
-    // One-off delete straight from the row, without going through selection mode.
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    const snap = t.savedInputs.find((s) => s.id === target.dataset.savedId);
-    if (!snap) return;
-    if (!confirm(`保存した入力「${snap.name}」を削除しますか?`)) return;
-    deleteSavedInputs(t, [snap]);
-    render();
-    showToast(`「${snap.name}」を削除しました`);
-  } else if (target.classList.contains("btn-edit-saved")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    const snap = t.savedInputs.find((s) => s.id === target.dataset.savedId);
-    if (!snap) return;
-    startEditingSavedInput(t, snap);
-  } else if (target.classList.contains("btn-stop-editing")) {
-    const t = templates.find((x) => x.id === id);
-    if (!t) return;
-    flushAutoSave();
-    const snap = activeSavedInput(t);
-    if (snap) persistActiveSavedInput(t);
-    // Leaving editing mode empties the card too, same as saving: the content is
-    // already written into the saved input, so what's left on screen is just in
-    // the way of the next one.
-    editingSavedInput.delete(t.id);
-    clearLiveInputs(t);
-    render();
-    showToast(snap ? `「${snap.name}」の編集を終え、入力をクリアしました` : "編集を終え、入力をクリアしました");
-  }
-});
-
-// ---- 一時保存の名前を決めるダイアログ ----
-
+// ---- 枠を足す・名前と講を直す ----
 const savedInputDialog = document.getElementById("saved-input-dialog");
-const savedInputForm = document.getElementById("saved-input-form");
-const savedInputDialogTitle = document.getElementById("saved-input-dialog-title");
 const savedInputNameField = document.getElementById("saved-input-name");
-const savedInputSubmit = document.getElementById("btn-saved-input-submit");
 const savedInputGroupField = document.getElementById("saved-input-group");
-const savedInputGroupList = document.getElementById("saved-input-group-list");
+/** Id of the 枠 the dialog is for; null when it makes a new one. */
+let savedInputDialogId = null;
 
-/** What the dialog is currently filling in: a brand new saved input, or an existing one. */
-let savedInputDialogCtx = null;
-
-// ---- Dialog: full-text preview ----
-// The card only shows the first few lines; this shows everything the コピー button
-// would copy right now, with the card's current inputs and branch choices.
-
-const previewDialog = document.getElementById("preview-dialog");
-const previewTitle = document.getElementById("preview-title");
-const previewBody = document.getElementById("preview-body");
-let previewTemplateId = null;
-
-function openPreviewDialog(id) {
-  const t = templates.find((x) => x.id === id);
-  if (!t) return;
-  previewTemplateId = id;
-  previewTitle.textContent = t.title;
-  previewBody.textContent = resolveBody(t);
-  if (typeof previewDialog.showModal === "function") previewDialog.showModal();
-  previewBody.scrollTop = 0;
+function openSavedInputDialog(s) {
+  const t = reportTemplate();
+  savedInputDialogId = s ? s.id : null;
+  document.getElementById("saved-input-dialog-title").textContent = s ? "名前・講を直す" : "枠を足す";
+  document.getElementById("btn-saved-input-submit").textContent = s ? "直す" : "足す";
+  document.getElementById("btn-saved-input-delete").hidden = !s;
+  savedInputNameField.value = s ? s.name : "";
+  savedInputGroupField.value = s ? s.group || "" : "";
+  document.getElementById("saved-input-group-list").innerHTML = savedGroupNames(t).map((g) => `<option value="${escapeAttr(g)}"></option>`).join("");
+  savedInputDialog.showModal();
 }
-
-function closePreviewDialog() {
-  previewTemplateId = null;
-  if (typeof previewDialog.close === "function") previewDialog.close();
-}
-
-document.getElementById("btn-preview-close").addEventListener("click", closePreviewDialog);
-document.getElementById("btn-preview-copy").addEventListener("click", async () => {
-  const t = templates.find((x) => x.id === previewTemplateId);
-  if (!t) return;
-  try {
-    await navigator.clipboard.writeText(resolveBody(t));
-    showToast("コピーしました ✓");
-    closePreviewDialog();
-  } catch {
-    showToast("コピーに失敗しました");
-  }
-});
-previewDialog.addEventListener("close", () => { previewTemplateId = null; });
-// Tapping the dimmed area outside the box closes it.
-previewDialog.addEventListener("click", (e) => {
-  if (e.target === previewDialog) closePreviewDialog();
-});
-
-function openSavedInputDialog(ctx) {
-  const t = templates.find((x) => x.id === ctx.templateId);
-  if (!t) return;
-  savedInputDialogCtx = ctx;
-  savedInputDialogTitle.textContent = ctx.mode === "create" ? "この入力内容を保存" : "名前・グループを変更";
-  savedInputSubmit.textContent = ctx.mode === "create" ? "保存" : "変更する";
-  savedInputNameField.value = ctx.name || "";
-  savedInputGroupField.value = ctx.group || "";
-  savedInputGroupList.innerHTML = savedGroupNames(t).map((g) => `<option value="${escapeAttr(g)}"></option>`).join("");
-
-  if (typeof savedInputDialog.showModal === "function") savedInputDialog.showModal();
-  savedInputNameField.focus();
-  if (typeof savedInputNameField.select === "function") savedInputNameField.select();
-}
-
-function closeSavedInputDialog() {
-  savedInputDialogCtx = null;
-  if (typeof savedInputDialog.close === "function") savedInputDialog.close();
-}
-
-function commitSavedInputDialog() {
-  const ctx = savedInputDialogCtx;
-  if (!ctx) return;
-  const t = templates.find((x) => x.id === ctx.templateId);
-  if (!t) {
-    closeSavedInputDialog();
-    return;
-  }
-  const name = savedInputNameField.value.trim();
-  if (!name) {
-    showToast("名前を入力してください");
-    savedInputNameField.focus();
-    return;
-  }
-  const group = savedInputGroupField.value.trim();
-  if (ctx.mode === "create") {
-    // Write any half-typed edit into the saved input we are about to leave behind.
-    flushAutoSave();
-    const { values, selections: branchSelections } = captureCurrentState(t);
-    const entry = { id: uid(), name, values, selections: branchSelections, savedAt: Date.now(), date: FrameVault.today() };
-    if (group) entry.group = group;
-    t.savedInputs.push(entry);
-    collapsedSavedGroups.delete(`${t.id}:${group}`);
-    // Saving is a "put this away and start the next one" action: the card goes back
-    // to a blank state. Editing mode has to end with it — otherwise the auto-save
-    // would write the now-empty inputs straight back over what was just saved.
-    cancelAutoSave();
-    editingSavedInput.delete(t.id);
-    clearLiveInputs(t);
-    saveTemplates();
-    closeSavedInputDialog();
-    render();
-    showToast(`「${name}」を保存し、入力をクリアしました`);
-    return;
-  }
-
-  const snap = t.savedInputs.find((x) => x.id === ctx.savedId);
-  if (!snap) {
-    closeSavedInputDialog();
-    return;
-  }
-  snap.name = name;
-  if (group) snap.group = group;
-  else delete snap.group;
-  collapsedSavedGroups.delete(`${t.id}:${group}`);
-  saveTemplates();
-  closeSavedInputDialog();
-  render();
-  showToast(`名前を「${name}」に変更しました`);
-}
-
-savedInputForm.addEventListener("submit", (e) => {
-  // Validation lives in commit so a missing name can keep the dialog open.
+document.getElementById("saved-input-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  commitSavedInputDialog();
+  const t = reportTemplate();
+  const name = savedInputNameField.value.trim();
+  if (!name) { showToast("名前を入れてください"); return; }
+  const group = savedInputGroupField.value.trim();
+  let s = savedInputDialogId && t.savedInputs.find((x) => x.id === savedInputDialogId);
+  if (!s) {
+    s = {
+      id: uid(), name, date: FrameVault.today(), savedAt: Date.now(),
+      values: Object.fromEntries(t.fields.map((f) => [f.id, f.default || ""])),
+      selections: Object.fromEntries(t.slots.map((x) => [x.id, x.options[0]?.id])),
+    };
+    t.savedInputs.push(s);
+  }
+  s.name = name;
+  if (group) s.group = group;
+  else delete s.group;
+  saveTemplates();
+  savedInputDialog.close();
+  render();
 });
-document.getElementById("btn-saved-input-cancel").addEventListener("click", closeSavedInputDialog);
-savedInputDialog.addEventListener("close", () => { savedInputDialogCtx = null; });
-
-// Typing into a card's field input must not trigger a full re-render (that would
-// destroy the input and drop focus/cursor mid-keystroke) — just patch that one
-// card's preview text in place.
-grid.addEventListener("input", (e) => {
-  const target = e.target;
-  if (!(target instanceof HTMLElement) || !target.classList.contains("field-input")) return;
-  autoGrowTextarea(target);
-  const id = target.dataset.id;
-  const fid = target.dataset.field;
-  fieldValues.set(`${id}:${fid}`, target.value);
-  const t = templates.find((x) => x.id === id);
-  if (!t) return;
-  const card = target.closest(".template-card");
-  const preview = card?.querySelector(".card-preview");
-  if (preview) preview.textContent = resolveBody(t);
-  if (activeSavedInput(t)) scheduleAutoSave(t, card);
+document.getElementById("btn-saved-input-cancel").addEventListener("click", () => savedInputDialog.close());
+document.getElementById("btn-saved-input-delete").addEventListener("click", () => {
+  const t = reportTemplate();
+  const s = t.savedInputs.find((x) => x.id === savedInputDialogId);
+  if (!s || !confirm(`「${s.name}」の枠を削除しますか?\n書いた内容も消えます。`)) return;
+  cancelAutoSave();
+  editingSavedInput.delete(t.id);
+  clearLiveInputs(t);
+  t.savedInputs = t.savedInputs.filter((x) => x !== s);
+  saveTemplates();
+  savedInputDialog.close();
+  render();
+  showToast(`「${s.name}」を削除しました`);
 });
 
-// Do not leave a half-typed edit unwritten when focus leaves the input or the page goes away.
-grid.addEventListener("focusout", (e) => {
-  const target = e.target;
-  if (target instanceof HTMLElement && target.classList.contains("field-input")) flushAutoSave();
+// ---- 設定のうち、ひな形とファイル ----
+function refreshSettings() {
+  const t = reportTemplate();
+  const others = templates.length - (t ? 1 : 0);
+  document.getElementById("btn-template").textContent = t ? "文面を直す" : "ひな形を作る";
+  document.getElementById("template-others").hidden = !others;
+  document.getElementById("template-others").textContent = `ほかに${others}件のひな形があります。この画面では使いませんが、消さずに残しています。`;
+}
+settingsEl.addEventListener("click", (e) => { if (e.target.closest("[data-act=back]")) goBack(); });
+document.getElementById("btn-template").addEventListener("click", () => {
+  const t = reportTemplate();
+  if (t) openDialogForEdit(t.id);
+  else openDialogForNew();
 });
-window.addEventListener("beforeunload", flushAutoSave);
-window.addEventListener("pagehide", flushAutoSave);
-
-searchInput.addEventListener("input", render);
-categoryFilter.addEventListener("change", render);
 
 document.getElementById("btn-export").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify(templates, null, 2)], { type: "application/json" });
@@ -1529,51 +1200,47 @@ document.getElementById("btn-export").addEventListener("click", () => {
   URL.revokeObjectURL(url);
 });
 
+/** Add what a written-out file has and this device does not. Nothing here is replaced or
+ * removed, and a second 指導報告書 is never made: the 枠 go into the one in use.
+ * @returns {number} how many 枠 were added, or -1 when the file is of another ひな形 */
+function importTemplates(list) {
+  if (!Array.isArray(list)) throw new Error("invalid format");
+  const gone = typeof TemplateSync !== "undefined" ? TemplateSync.state.deleted : {};
+  const used = new Set(templates.flatMap((t) => [t.id, ...t.savedInputs.map((s) => s.id)]));
+  let added = 0;
+  let refused = false;
+  for (const item of list) {
+    if (!item || typeof item.title !== "string" || !item.id) continue;
+    const from = migrateTemplate(item);
+    if (!from.body.trim()) continue;
+    let t = templates.find((x) => x.id === from.id);
+    if (!t && templates.some((x) => x.title === from.title)) { refused = true; continue; }
+    if (!t) {
+      t = { ...from, category: from.category || "", savedInputs: [], createdAt: from.createdAt || Date.now(), updatedAt: from.updatedAt || Date.now() };
+      // The id of a deleted one is on record as deleted, and would go away again.
+      if (gone[t.id]) t.id = uid();
+      templates.push(t);
+    }
+    for (const s of from.savedInputs) {
+      if (!s || typeof s.name !== "string" || used.has(s.id)) continue;
+      const id = !s.id || gone[s.id] ? uid() : s.id;
+      used.add(id);
+      t.savedInputs.push({ ...s, id, values: s.values && typeof s.values === "object" ? s.values : {}, savedAt: s.savedAt || Date.now() });
+      added++;
+    }
+  }
+  return refused && !added ? -1 : added;
+}
+document.getElementById("btn-import").addEventListener("click", () => document.getElementById("import-file").click());
 document.getElementById("import-file").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    const text = await file.text();
-    const imported = JSON.parse(text);
-    if (!Array.isArray(imported)) throw new Error("invalid format");
-
-    const existingIds = new Set(templates.map((t) => t.id));
-    for (const item of imported) {
-      if (!item || typeof item.title !== "string") continue;
-      const migrated = migrateTemplate(item);
-      if (!migrated.body.trim()) continue;
-      const newId = item.id && !existingIds.has(item.id) ? item.id : uid();
-      templates.push({
-        id: newId,
-        title: item.title,
-        category: typeof item.category === "string" ? item.category : "",
-        body: migrated.body,
-        slots: migrated.slots.map((s) => ({
-          id: s.id || uid(),
-          label: s.label || "",
-          options: s.options.map((o) => ({ id: o.id || uid(), label: o.label || "", text: o.text })),
-        })),
-        fields: migrated.fields.map((f) => ({ id: f.id || uid(), label: f.label || "", default: f.default || "" })),
-        savedInputs: migrated.savedInputs.map((s) => ({
-          // Ids are unique across templates, so a copy next to its original gets new ones.
-          id: s.id && newId === item.id ? s.id : uid(),
-          name: s.name || "",
-          ...(typeof s.group === "string" && s.group.trim() ? { group: s.group.trim() } : {}),
-          ...(typeof s.date === "string" ? { date: s.date } : {}),
-          ...(s.done && typeof s.done === "object" ? { done: s.done } : {}),
-          ...(s.lesson && typeof s.lesson === "object" ? { lesson: s.lesson } : {}),
-          values: s.values && typeof s.values === "object" ? s.values : {},
-          selections: s.selections && typeof s.selections === "object" ? s.selections : {},
-          savedAt: s.savedAt || Date.now(),
-        })),
-        createdAt: item.createdAt || Date.now(),
-        updatedAt: item.updatedAt || Date.now(),
-      });
-      existingIds.add(newId);
-    }
+    const added = importTemplates(JSON.parse(await file.text()));
+    if (added < 0) { showToast("別のひな形のファイルなので、読み込みませんでした"); return; }
     saveTemplates();
     render();
-    showToast("読み込みました");
+    showToast(added ? `${added}件の枠を足しました` : "足りない枠はありませんでした");
   } catch {
     showToast("読み込みに失敗しました");
   } finally {
@@ -1583,12 +1250,6 @@ document.getElementById("import-file").addEventListener("change", async (e) => {
 
 render();
 
-const versionEl = document.getElementById("app-version");
-if (versionEl) {
-  const version = window.APP_VERSION || "0.0.0";
-  const builtAt = window.APP_BUILT_AT ? new Date(window.APP_BUILT_AT) : null;
-  const builtStr = builtAt
-    ? `${builtAt.getMonth() + 1}/${builtAt.getDate()} ${String(builtAt.getHours()).padStart(2, "0")}:${String(builtAt.getMinutes()).padStart(2, "0")}`
-    : "不明";
-  versionEl.textContent = `ver${version} (最終更新: ${builtStr})`;
-}
+const builtAt = window.APP_BUILT_AT ? new Date(window.APP_BUILT_AT) : null;
+document.getElementById("app-version").textContent = `ver${window.APP_VERSION || "0.0.0"}${builtAt
+  ? `（${builtAt.getMonth() + 1}/${builtAt.getDate()} ${String(builtAt.getHours()).padStart(2, "0")}:${String(builtAt.getMinutes()).padStart(2, "0")}）` : ""}`;
