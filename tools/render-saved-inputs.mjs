@@ -6,6 +6,8 @@
 // Output: [{ name, group, date, done, filled, text }, ...]. `date` is null when unknown. `filled` is false while every 〔入力欄〕
 // is still at its default (the blank entry add-saved-inputs.mjs makes), so callers can
 // skip entries nobody has written yet.
+// Texts kept apart because two devices wrote in the same field (`other`, see sync-merge.js)
+// are never printed, only counted on stderr.
 // The text itself comes from report.js, which the app uses too.
 import fs from "node:fs";
 import Report from "../report.js";
@@ -28,7 +30,7 @@ if (!t) { console.error(`template not found: ${title}`); process.exit(1); }
 const same = (a, b) => (a || "").trim() === (b || "").trim();
 
 const out = t.savedInputs
-  .filter((s) => dayOf(s) === wanted)
+  .filter((s) => dayOf(s) === wanted && !s.other)
   .filter((s) => onlyGroup === null || same(s.group, onlyGroup))
   .map((s) => ({
     name: s.name,
@@ -42,10 +44,12 @@ console.log(JSON.stringify(out, null, 2));
 
 const left = new Map();
 for (const s of t.savedInputs) {
-  if (dayOf(s) === wanted || FrameVault.isDone(s) || SyncMerge.isBlank(t, s)) continue;
+  if (s.other || dayOf(s) === wanted || FrameVault.isDone(s) || SyncMerge.isBlank(t, s)) continue;
   left.set(dayOf(s), (left.get(dayOf(s)) || 0) + 1);
 }
 if (left.size) {
   const days = [...left].sort(([a], [b]) => a.localeCompare(b)).map(([day, n]) => `${day === UNKNOWN ? "日付不明" : day} ${n}件`);
   console.error(`ここに出していない未転記の枠：${days.join("、")}（見るときは --date に日付か「不明」）`);
 }
+const apart = t.savedInputs.filter((s) => s.other && !FrameVault.isDone(s) && !SyncMerge.isBlank(t, s)).length;
+if (apart) console.error(`2台で同じ欄を書いたため、別に残した枠：${apart}件（アプリの「（別の端末の文）」の枠で確かめて、要らなければ消す）`);
