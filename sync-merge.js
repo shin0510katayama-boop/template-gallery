@@ -139,6 +139,13 @@
     return lost;
   }
 
+  /** `a` followed by the lines of `b` it does not have yet. For the entries that keep the
+   * other text: they have no entry beside them, and two versions of one mostly say the same,
+   * so putting them together whole would double it every time. */
+  function joinLines(a, b) {
+    return [a, ...b.split("\n").filter((line) => line.trim() && !a.includes(line))].filter(Boolean).join("\n");
+  }
+
   /** Keep texts another device's writing displaced from `entry`: in one entry beside it,
    * marked `other`, which can be read, copied and deleted like any. Returns the new list.
    * `after` is when such an entry was last deleted, if it was. */
@@ -150,9 +157,10 @@
     for (const f of t.fields || []) values[f.id] = old ? valueOf(t, old, f.id) : "";
     let news = !old;
     for (const [k, text] of Object.entries(lost)) {
-      if ((values[k] || "").includes(text)) continue;
-      values[k] = values[k] ? `${values[k]}\n${text}` : text;
-      news = true;
+      const had = values[k] || "";
+      if (had.includes(text)) continue;
+      values[k] = entry.other ? joinLines(had, text) : had ? `${had}\n${text}` : text;
+      if (values[k] !== had) news = true;
     }
     if (!news) return list;
     // A choice can decide whether a field is shown at all, so one that was made is kept.
@@ -317,5 +325,5 @@
     return out;
   }
 
-  return { TOMBSTONE_TTL, lostTexts, keepOther, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
+  return { TOMBSTONE_TTL, joinLines, keepOther, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
 });

@@ -235,7 +235,9 @@ function activeSavedInput(t) {
 
 /** Text from another device that is in the 枠 but not on screen yet: it came while a field
  * had the focus, and the field still shows the older one. Key as in fieldValues.
- * @type {Map<string,{shown:string,now:string}>} */
+ * In an `other` 枠 `now` can include what was typed here since; `held` is then the part
+ * that came from elsewhere.
+ * @type {Map<string,{shown:string,now:string,held?:string}>} */
 const unseen = new Map();
 
 /** Call when `snap` has just been synced and the screen is left as it is, before applySavedInput. */
@@ -244,6 +246,7 @@ function noteUnseen(t, snap) {
     const key = `${t.id}:${f.id}`;
     const now = snap.values[f.id] ?? (f.default || "");
     const before = unseen.get(key);
+    if (before && before.held !== undefined && before.now === now && fieldValues.get(key) === now) continue;
     // Not touched since the last arrival: still showing what it did then.
     const shown = before && fieldValues.get(key) === before.now ? before.shown : fieldValues.get(key);
     if (shown !== undefined && shown !== now) unseen.set(key, { shown, now });
@@ -252,7 +255,8 @@ function noteUnseen(t, snap) {
 }
 
 /** Emptying a field removes the older text it shows, never the newer one nobody here has
- * seen. Writing on from the older text replaces the newer one, which is then kept apart. */
+ * seen. Writing on from the older text replaces the newer one, which is then kept apart; or,
+ * in a 枠 that is itself what was kept apart, below what is typed. */
 function keepUnseen(t, snap) {
   const lost = {};
   for (const f of t.fields) {
@@ -260,6 +264,13 @@ function keepUnseen(t, snap) {
     const text = unseen.get(key);
     const typed = fieldValues.get(key);
     if (!text || typed === text.now) continue;
+    if (snap.other && typed !== text.shown) {
+      const held = text.held ?? text.now;
+      const now = SyncMerge.joinLines(typed, held);
+      unseen.set(key, { shown: typed, now, held });
+      fieldValues.set(key, now);
+      continue;
+    }
     if (typed === "" || typed === text.shown) { fieldValues.set(key, text.now); continue; }
     if (text.now.trim() && !typed.includes(text.now)) lost[f.id] = text.now;
     unseen.delete(key);
@@ -469,7 +480,7 @@ function listHtml(t) {
   // Everyone on today's list counts, also those already transcribed; not a second text of someone.
   const all = (t ? t.savedInputs : []).filter((s) => FrameVault.dateOf(s) === today && !Roster.isGone(s) && !s.other);
   const written = all.filter((s) => FrameVault.isDone(s) || Report.status(t, s) === "記入済み").length;
-  const left = past.filter((s) => !FrameVault.isDone(s) && !SyncMerge.isBlank(t, s)).length;
+  const left = past.filter((s) => !s.other && !FrameVault.isDone(s) && !SyncMerge.isBlank(t, s)).length;
   const row = (s) => { const mark = FrameVault.isDone(s) ? "転記済み" : Report.status(t, s); return rowHtml(s, mark, !/済み$/.test(mark)); };
   const none = !t ? "まだひな形がありません。設定で同期するか、書き出したファイルを読み込んでください。"
     : byDay.get(today).length ? "" : all.length ? "今日の枠はすべて転記済みです。" : "今日の枠はまだありません。";

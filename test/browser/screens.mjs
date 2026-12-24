@@ -315,6 +315,18 @@ try {
   await page.waitForSelector(".top");
   assert.equal(await text(".day-head p"), about); // still as many students
   await check("18-一覧（別の端末の文）");
+  // The day after, 未転記 counts students, not a second text of someone.
+  const nextDay = (frames) => page.evaluate(([ids, d]) => {
+    const list = templates[0].savedInputs.filter((s) => ids.includes(s.id));
+    const were = list.map((s) => s.date);
+    list.forEach((s) => { s.date = d; });
+    render();
+    const said = document.querySelector(".links").innerText;
+    list.forEach((s, i) => { s.date = were[i]; });
+    render();
+    return Number(/未転記が(\d+)件/.exec(said)[1]);
+  }, [frames, day(-1)]);
+  assert.equal(await nextDay(["e", "e:other"]), await nextDay([]) + 1);
   await page.locator(".row", { hasText: "架空 ソラ（別の端末の文）" }).click();
   assert.equal(await field("work").inputValue(), "別の端末で書いた内容");
   await check("19-別の端末の文");

@@ -33,7 +33,7 @@ for (const encrypted of [false, true]) {
       for (const p of [a, b]) assert.deepEqual(p.frames(), Object.fromEntries(now.map((x) => [x.name, x.values.f1])));
       return now;
     };
-    return { w, a, b, pc: s ? s.pc : w.pc("now"), held, level };
+    return { w, a, b, other: s && s.other, pc: s ? s.pc : w.pc("now"), held, level };
   };
 
   test(`同じ欄を2台で書いても、両方の文が残る（${mode}）`, async (t) => {
@@ -130,6 +130,79 @@ for (const encrypted of [false, true]) {
     assert.match(said, /別に残した枠：1件/);
     assert.doesNotMatch(said, /架空|の文」/);
     assert.match(await pc.add("--group", "5", HANAKO), /added: -/);
+  });
+
+  // ---- 控えの枠そのものを直す ----
+  const OTHER = `${HANAKO}（別の端末の文）`;
+  const clash = async (t) => {
+    const s = await start(t);
+    s.a.type(HANAKO, "スマホの文");
+    await quiet(20);
+    s.b.type(HANAKO, "PCの文");
+    assert.equal((await s.level())[1].values.f1, "スマホの文");
+    return s;
+  };
+  /** B rewrites the kept text while A is away with that field open; A comes back to the old one. */
+  const rewritten = async (s, text) => {
+    s.a.flags.focused = true;
+    s.b.type(OTHER, text);
+    await s.b.settle();
+    s.a.write(`課題 ${text}`, "f2");
+    s.a.hide();
+    await until(() => s.a.find(OTHER).values.f1.includes(text) && !s.a.sync.syncing);
+    s.a.hide(false);
+  };
+  test(`控えの枠で、裏にいる間に届いた文を見ないまま書き足しても、両方の文が残る（${mode}）`, async (t) => {
+    const s = await clash(t);
+    s.a.open(OTHER);
+    await rewritten(s, "PCで直した控え");
+    for (const x of ["スマホの文、続", "スマホの文、続き", "スマホの文、続きの続き"]) s.a.write(x);
+    has([s.a.find(OTHER)], "スマホの文、続きの続き", "PCで直した控え");
+    // Away and back once more, with yet another text arriving, before anything is drawn.
+    await rewritten(s, "PCでまた直した控え");
+    s.a.write("スマホの文、続きの続きの終わり");
+    s.a.flags.focused = false;
+    const now = await s.level();
+    has(now, "スマホの文、続きの続きの終わり", "PCでまた直した控え");
+    assert.equal(now.length, 3);
+    // Drawn by now: what is emptied stays empty.
+    s.a.type(OTHER, "");
+    assert.equal((await s.level())[1].values.f1, "");
+  });
+  test(`控えの枠で、見えている古い文や自分が書いた文を消しても、届いた文は残る（${mode}）`, async (t) => {
+    const s = await clash(t);
+    s.a.open(OTHER);
+    await rewritten(s, "PCで直した控え");
+    s.a.write("");
+    s.a.write("書きかけ");
+    s.a.write("");
+    s.a.flags.focused = false;
+    assert.equal((await s.level())[1].values.f1, "PCで直した控え");
+  });
+  test(`控えの枠を3台で直し続けても、文は消えず、同じ文は増えない（${mode}）`, async (t) => {
+    const s = await clash(t);
+    const c = s.other ? await s.other() : s.w.phone("now");
+    await c.settle();
+    const all3 = [s.a, s.b, c];
+    const wrote = [];
+    let kept = "";
+    for (let n = 1; n <= 5; n++) {
+      for (const p of all3) p.flags.online = false;
+      for (const [i, p] of all3.entries()) {
+        const text = `<${n}回目${i}>`;
+        wrote.push(text);
+        p.type(OTHER, p.find(OTHER).values.f1 + text);
+        await quiet(5);
+      }
+      for (const p of all3) p.flags.online = true;
+      for (let i = 0; i < 2; i++) for (const p of all3) await p.settle();
+      kept = (await s.held()).find((x) => x.other).values.f1;
+      for (const x of wrote) assert.ok(kept.includes(x), `${x} が消えた`);
+    }
+    const lines = kept.split("\n");
+    assert.equal(new Set(lines).size, lines.length); // no line twice
+    assert.ok(lines.length <= 1 + wrote.length && kept.length < 1000, `${lines.length}行 ${kept.length}字`);
+    assert.equal((await s.held()).length, 3);
   });
 }
 
