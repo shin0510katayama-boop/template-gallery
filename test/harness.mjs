@@ -78,7 +78,7 @@ export async function world(t, { server = "now", saved = [], deleted = {} } = {}
     if (isVault && w.serverVersion !== "now") { res.statusCode = 404; return res.end("The page could not be found"); }
     const op = `${isVault ? "vault" : "sync"}:${isVault && body ? JSON.parse(body).op : req.method}`;
     if (isVault) w.seen.push(req.url + JSON.stringify(req.headers) + body);
-    const cut = w.fault && w.fault(op);
+    const cut = w.fault && await w.fault(op); // may also just take its time
     if (cut === "before") return req.socket.destroy();
     if (cut === "after") { res.end = () => { req.socket.destroy(); }; }
     return (isVault ? vaultHandler : handler)(req, res);
