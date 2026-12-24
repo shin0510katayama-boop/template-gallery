@@ -15,6 +15,13 @@ const quiet = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 const texts = (list, field = "f1") => list.map((s) => s.values[field]).filter(Boolean).join("\n");
 const has = (list, ...wanted) => { for (const x of wanted) assert.ok(texts(list).includes(x), `「${x}」が消えた：${JSON.stringify(list.map((s) => [s.name, s.values]))}`); };
 
+/** [何の例, もとの文, Aの文, Bの文] */
+const ALIKE = [
+  ["教科ごとの同じ行", "英語\np.12", "英語\np.12\n単語テスト", "英語\np.12\n数学\np.12"],
+  ["短い行が長い行の一部", "宿題", "p.120〜125を解く", "宿題\np.12"],
+  ["別の見出しの下の同じ行", "範囲", "英語\np.30", "数学\np.30"],
+];
+
 for (const encrypted of [false, true]) {
   const mode = encrypted ? "暗号化" : "切り替え前";
   const start = async (t, text = "前の文") => {
@@ -179,6 +186,30 @@ for (const encrypted of [false, true]) {
     s.a.flags.focused = false;
     assert.equal((await s.level())[1].values.f1, "PCで直した控え");
   });
+  for (const [label, base, mine, theirs] of ALIKE) {
+    test(`控えの枠：似た行があっても、2つの文がどちらもそのまま残る：${label}（${mode}）`, async (t) => {
+      const s = await clash(t);
+      s.a.type(OTHER, base);
+      await s.level();
+      // Without a connection
+      s.a.flags.online = false;
+      s.b.type(OTHER, theirs);
+      await s.b.settle();
+      s.a.type(OTHER, mine);
+      s.a.flags.online = true;
+      let kept = (await s.level())[1].values.f1;
+      assert.ok(kept.includes(mine) && kept.includes(theirs), kept);
+      // Written on without having seen what came
+      s.a.type(OTHER, base);
+      await s.level();
+      s.a.open(OTHER);
+      await rewritten(s, theirs);
+      s.a.write(mine);
+      s.a.flags.focused = false;
+      kept = (await s.level())[1].values.f1;
+      assert.ok(kept.includes(mine) && kept.includes(theirs), kept);
+    });
+  }
   test(`控えの枠を3台で直し続けても、文は消えず、同じ文は増えない（${mode}）`, async (t) => {
     const s = await clash(t);
     const c = s.other ? await s.other() : s.w.phone("now");
@@ -199,14 +230,58 @@ for (const encrypted of [false, true]) {
       kept = (await s.held()).find((x) => x.other).values.f1;
       for (const x of wrote) assert.ok(kept.includes(x), `${x} が消えた`);
     }
-    const lines = kept.split("\n");
-    assert.equal(new Set(lines).size, lines.length); // no line twice
-    assert.ok(lines.length <= 1 + wrote.length && kept.length < 1000, `${lines.length}行 ${kept.length}字`);
+    // At most one version per writing, none longer than everything typed one after the other.
+    assert.ok(kept.length <= (1 + wrote.length) * 60, `${kept.length}字`);
     assert.equal((await s.held()).length, 3);
   });
 }
 
 // ---- 決まり ----
+test("控えの枠：同じ行の個数、別の見出しの下の同じ行、空行も、そのまま残る", () => {
+  const other = { other: "z" };
+  const more = [
+    ["空行", "前", "Aの文", "一段目\n\n二段目"], ["短い数字", "小テスト\n10", "小テスト\n10点満点", "小テスト\n10\n再テスト\n1"],
+    ["一部だけの文", "宿題", "宿題は出していません", "出してい"], ["続き", "p", "p.120", "p.12"], ["途中の行", "1\n2\n3", "1\n2\n3を復習", "1を10回\n2\n3"],
+    ["同じ行が2つ", "", "はい", "はい\nはい"],
+  ];
+  for (const [label, base, l, r] of [...ALIKE, ...more]) for (const [x, y] of [[l, r], [r, l]]) for (const prev of [e(base, 1, other), null]) {
+    const [out] = merge(prev, e(x, 2, other), e(y, 3, other));
+    const kept = out.values.f1.split("\n");
+    assert.ok(out.values.f1.includes(l) && out.values.f1.includes(r), `${label}: ${out.values.f1}`);
+    for (const line of new Set(`${l}\n${r}`.split("\n"))) for (const z of [l, r]) {
+      const n = (list) => list.filter((q) => q === line).length;
+      assert.ok(n(kept) >= n(z.split("\n")), `${label}: ${line}`);
+    }
+    // Merging the same again adds nothing.
+    assert.equal(merge(prev, out, e(y, 3, other))[0].values.f1, out.values.f1);
+  }
+});
+test("控えの枠：どの行を直し続けても、倍々には増えない", () => {
+  const other = { other: "z" };
+  for (const place of [() => 0, (n) => n - 1, (n) => n >> 1, (n, i) => (i ? 0 : n - 1)]) {
+    let now = e(["一", "二", "三", "四"].join("\n"), 1, other);
+    const rounds = 12;
+    for (let n = 1; n <= rounds; n++) {
+      const [l, r] = [0, 1].map((i) => {
+        const lines = now.values.f1.split("\n");
+        lines[place(lines.length, i)] += `<${n}${i}>`;
+        return e(lines.join("\n"), n * 10 + i, other);
+      });
+      [now] = merge(now, l, r);
+      assert.ok(now.values.f1.includes(`<${n}0>`) && now.values.f1.includes(`<${n}1>`));
+    }
+    assert.ok(now.values.f1.length < 12 * 2 * 100, `${now.values.f1.length}字`);
+  }
+});
+test("普通の枠：相手の文の一部と同じ文字でも、別の文なら残す", () => {
+  for (const [base, l, r] of [["", "p.120〜125を解く", "p.12"], ["宿題", "10点満点", "10"], ["", "小テスト100点", "10"], [null, "p.120", "p.12"]]) {
+    for (const [x, y] of [[l, r], [r, l]]) {
+      const list = merge(base === null ? null : e(base, 1), e(x, 2), e(y, 3));
+      assert.equal(list.length, 2, `${l} / ${r}`);
+      assert.deepEqual(list.map((s) => s.values.f1).sort(), [l, r].sort());
+    }
+  }
+});
 const merge = (base, l, r, more = {}) => SyncMerge.merge(base && { templates: [report([base])] }, { templates: [report([l])], ...more }, { templates: [report([r])] }).templates[0].savedInputs;
 const e = (text, savedAt, more = {}) => ({ ...at(entry("a", HANAKO, "5", text, savedAt)), ...more });
 test("前回の内容が分からない端末でも、食い違う文は両方残る", () => {

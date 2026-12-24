@@ -51,7 +51,15 @@ async function answer(req, url, sent) {
   const type = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png" }[path.extname(file)];
   return { type, body: fs.readFileSync(file) };
 }
-const sites = https.createServer({ key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) }, async (req, res) => {
+const errors = [];
+let closing = false;
+const pending = new Set();
+// As in screens.mjs: wait for answers still on their way, and let no failure pass unseen.
+const sites = https.createServer({ key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) }, (req, res) => {
+  const job = serve(req, res).catch((e) => { if (!closing) errors.push(`${req.url}: ${e.message}`); res.destroy(); }).finally(() => pending.delete(job));
+  pending.add(job);
+});
+async function serve(req, res) {
   let sent = "";
   for await (const c of req) sent += c;
   const url = new URL(req.url, `https://${req.headers.host}`);
@@ -59,13 +67,12 @@ const sites = https.createServer({ key: fs.readFileSync(keyFile), cert: fs.readF
   const a = await answer(req, url, sent);
   res.writeHead(a.status || 200, { "Content-Type": a.type || "text/html; charset=utf-8", ...a.headers });
   res.end(a.body);
-});
+}
 await new Promise((r) => sites.listen(0, "127.0.0.1", r));
 const ctx = await chromium.launchPersistentContext(path.join(profile, "chrome"), {
   channel: "chromium", headless: true, viewport: { width: 390, height: 844 }, timeout: 40e3,
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, `--host-resolver-rules=MAP * 127.0.0.1:${sites.address().port}`, "--ignore-certificate-errors"],
 });
-const errors = [];
 const logged = [];
 ctx.on("page", (p) => { p.on("pageerror", (e) => errors.push(e.message)); p.on("console", (m) => logged.push(m.text())); });
 
@@ -195,7 +202,9 @@ try {
   assert.deepEqual(errors, []);
   step("拡張機能の中に名前・合言葉・鍵が残らず、Comiruは一覧を開いただけ");
 } finally {
+  closing = true;
   await ctx.close();
+  await Promise.all(pending);
   sites.closeAllConnections();
   sites.close();
   for (const f of cleanups) f();

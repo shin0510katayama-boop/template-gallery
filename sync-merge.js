@@ -128,22 +128,41 @@
     return dated(t, out, local, remote);
   }
 
+  // An `other` entry holds whole texts, one after the other, with this line in between: which
+  // heading a line belongs to is only clear within the text it was written in.
+  const DIVIDER = "\n――――――――\n";
+  // Still one when something was typed on that very line.
+  const textsOf = (s) => s.split(/\n―{8}\n?/);
+  /** `a`, then the texts of `b` it does not have. Only the very same text counts as had, and
+   * as often as it is there, so nothing is dropped for looking alike; and since each is
+   * compared by itself, putting two versions of a long list together does not double it. */
+  function joinTexts(a, b) {
+    const had = textsOf(a);
+    const news = textsOf(b).filter((text) => {
+      const at = had.indexOf(text);
+      if (at >= 0) had.splice(at, 1);
+      return at < 0 && text.trim();
+    });
+    return [...(a.trim() ? [a] : []), ...news].join(DIVIDER);
+  }
+
+  /** Is `text` still there in `whole`, which was kept instead? Sharing some characters is not
+   * enough (p.12 is not in p.120): it has to be there as lines of its own, or be what
+   * `whole` goes on from, both having started from `prev`. */
+  const livesOn = (text, whole, prev) => `\n${whole}\n`.includes(`\n${text}\n`)
+    || (!!prev && !!prev.trim() && text.startsWith(prev) && whole.startsWith(text));
+
   /** Texts of `from` that are not in `kept` any more, though `prev` (what both sides last
-   * agreed on, if known) did not have them. One that lives on inside the other is not lost. */
+   * agreed on, if known) did not have them. */
   function lostTexts(t, prev, from, kept) {
     const lost = {};
     for (const id of new Set([...(t.fields || []).map((f) => f.id), ...Object.keys(from.values || {})])) {
       const text = valueOf(t, from, id);
-      if (text.trim() && text !== valueOf(t, {}, id) && !(prev && text === valueOf(t, prev, id)) && !valueOf(t, kept, id).includes(text)) lost[id] = text;
+      const [was, now] = [prev && valueOf(t, prev, id), valueOf(t, kept, id)];
+      if (!text.trim() || text === valueOf(t, {}, id) || text === was) continue;
+      if (kept.other ? joinTexts(now, text) !== now : !livesOn(text, now, was)) lost[id] = text;
     }
     return lost;
-  }
-
-  /** `a` followed by the lines of `b` it does not have yet. For the entries that keep the
-   * other text: they have no entry beside them, and two versions of one mostly say the same,
-   * so putting them together whole would double it every time. */
-  function joinLines(a, b) {
-    return [a, ...b.split("\n").filter((line) => line.trim() && !a.includes(line))].filter(Boolean).join("\n");
   }
 
   /** Keep texts another device's writing displaced from `entry`: in one entry beside it,
@@ -158,8 +177,7 @@
     let news = !old;
     for (const [k, text] of Object.entries(lost)) {
       const had = values[k] || "";
-      if (had.includes(text)) continue;
-      values[k] = entry.other ? joinLines(had, text) : had ? `${had}\n${text}` : text;
+      values[k] = joinTexts(had, text);
       if (values[k] !== had) news = true;
     }
     if (!news) return list;
@@ -325,5 +343,5 @@
     return out;
   }
 
-  return { TOMBSTONE_TTL, joinLines, keepOther, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
+  return { TOMBSTONE_TTL, joinTexts, livesOn, keepOther, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
 });

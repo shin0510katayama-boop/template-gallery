@@ -39,7 +39,16 @@ const w = await world({ after: (f) => cleanups.push(f) }, { saved });
   store.d = JSON.stringify(d);
 }
 let online = true;
-const site = http.createServer(async (req, res) => {
+const errors = [];
+let closing = false;
+const pending = new Set();
+/** Answers still on their way are waited for before the servers behind them go away. One that
+ * fails while the test is running counts as an error of the test. */
+const site = http.createServer((req, res) => {
+  const job = answer(req, res).catch((e) => { if (!closing) errors.push(`${req.url}: ${e.message}`); res.destroy(); }).finally(() => pending.delete(job));
+  pending.add(job);
+});
+async function answer(req, res) {
   let sent = "";
   for await (const c of req) sent += c;
   const url = new URL(req.url, "http://x");
@@ -53,7 +62,7 @@ const site = http.createServer(async (req, res) => {
   const file = path.join(ROOT, url.pathname === "/" ? "index.html" : url.pathname);
   if (!fs.existsSync(file)) { res.writeHead(404).end(); return; }
   res.writeHead(200, { "Content-Type": { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png" }[path.extname(file)] }).end(fs.readFileSync(file));
-});
+}
 await new Promise((r) => site.listen(0, "127.0.0.1", r));
 const APP = `http://localhost:${site.address().port}/`;
 
@@ -62,7 +71,6 @@ const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, de
 await ctx.route((url) => url.hostname !== "localhost", (r) => r.abort());
 const page = await ctx.newPage();
 page.setDefaultTimeout(8000);
-const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 // Nothing leaves this page's clipboard: keep what would have been copied.
 // A stand-in for the phone's keyboard: WebKit here has none, so its effect on the visible area is played.
@@ -212,7 +220,8 @@ try {
   assert.equal(await text("#entry-status"), "記入済み");
   await field("tip").blur();
   await synced();
-  assert.match(await text(".sync-label"), /同期済み/);
+  // Another sync may just have begun; it has to end the same way.
+  await until(async () => /同期済み/.test(await text(".sync-label")), "同期済みと出ない");
   await check("07-記入済み");
   step("記入済み：「あり」で本文の欄が出て、全部埋まると変わる");
 
@@ -388,12 +397,19 @@ try {
 
   await synced();
   assert.deepEqual(errors, []);
+  // Closed while a sync is still on its way: nothing may fail because of that.
+  let asked = 0;
+  w.fault = () => { asked++; return new Promise((r) => setTimeout(r, 400)); };
+  await page.evaluate(() => { TemplateSync.sync(); });
+  await until(() => asked > 0, "同期が始まらない");
 } catch (e) {
   if (shots) await page.screenshot({ path: path.join(shots, "zz-失敗.png") });
   console.error(errors);
   throw e;
 } finally {
+  closing = true;
   await browser.close();
+  await Promise.all(pending);
   site.closeAllConnections();
   site.close();
   for (const f of cleanups) f();

@@ -266,13 +266,13 @@ function keepUnseen(t, snap) {
     if (!text || typed === text.now) continue;
     if (snap.other && typed !== text.shown) {
       const held = text.held ?? text.now;
-      const now = SyncMerge.joinLines(typed, held);
+      const now = SyncMerge.joinTexts(typed, held);
       unseen.set(key, { shown: typed, now, held });
       fieldValues.set(key, now);
       continue;
     }
     if (typed === "" || typed === text.shown) { fieldValues.set(key, text.now); continue; }
-    if (text.now.trim() && !typed.includes(text.now)) lost[f.id] = text.now;
+    if (text.now.trim() && !SyncMerge.livesOn(text.now, typed, text.shown)) lost[f.id] = text.now;
     unseen.delete(key);
   }
   const deletedAt = typeof TemplateSync !== "undefined" ? TemplateSync.state.deleted[`${snap.id}:other`] : 0;
