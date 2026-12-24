@@ -8,6 +8,8 @@ import Report from "../report.js";
 import SyncMerge from "../sync-merge.js";
 import { world, entry, report, SECRET, NAMES, TEXTS, frames, day, switched } from "./harness.mjs";
 
+/** Where a text goes that the other device's replaced (see keepOther in sync-merge.js). */
+const beside = (name) => `${name}（別の端末の文）`;
 const withoutKey = (ph) => { const s = { ...ph.store }; delete s["templateCopier.vault.key.v1"]; return s; };
 
 // ---- 1. 鍵の作り直し ----
@@ -27,9 +29,10 @@ test("古い内容の端末が鍵を作り直しても、ほかの端末の新�
   await ph.sync.setKey(next);
   await ph.settle();
   await again.settle();
-  assert.deepEqual(ph.frames(), { [NAMES[0]]: "新しい文", [NAMES[1]]: "内容の欄" });
+  // Which of the two is the older cannot be known any more, so that one is kept beside it.
+  assert.deepEqual(ph.frames(), { [NAMES[0]]: "新しい文", [beside(NAMES[0])]: TEXTS[NAMES[0]], [NAMES[1]]: "内容の欄" });
   assert.deepEqual(again.frames(), ph.frames());
-  assert.equal(ph.sync.compareWith && JSON.parse(ph.store["templateCopier.templates.v1"])[0].savedInputs[1].values.f2, "課題の欄");
+  assert.equal(ph.sync.compareWith && JSON.parse(ph.store["templateCopier.templates.v1"])[0].savedInputs.find((s) => s.name === NAMES[1]).values.f2, "課題の欄");
 });
 test("切り替えをまたいで未送信だった文は、PCが消していても残る", async (t) => {
   const w = await world(t, { saved: frames() });
@@ -119,7 +122,7 @@ for (const page of ["開いたままの新しい画面", "読み直した1.16.0�
     const back = w.phone("now", old.store);
     assert.equal(back.sync.keyCode(), code);
     await back.settle();
-    assert.deepEqual(back.frames(), { ...want, [NAMES[1]]: "1.16.0で書いた文" });
+    assert.deepEqual(back.frames(), { ...want, [NAMES[1]]: "1.16.0で書いた文", [beside(NAMES[1])]: "切り替え後の文" });
   });
 }
 test("1.16.0へ戻していた間に書いた文は、その後の rollback でも消えない", async (t) => {
@@ -439,7 +442,7 @@ test("返事が途切れた間にほかの端末が書いた新しい文は、�
   second.type(NAMES[1], "ほかの枠の文");
   await second.settle();
   await ph.settle();
-  assert.deepEqual(ph.frames(), { ...TEXTS, [NAMES[0]]: "ほかの端末の新しい文", [NAMES[1]]: "ほかの枠の文" });
+  assert.deepEqual(ph.frames(), { ...TEXTS, [NAMES[0]]: "ほかの端末の新しい文", [beside(NAMES[0])]: "途中", [NAMES[1]]: "ほかの枠の文" });
 });
 for (const typed of [false, true]) {
   test(`鍵を失った端末から作り直しても、ほかの端末に残る転記済みの印は外れない${typed ? "（文も新しい）" : ""}`, async (t) => {
@@ -456,11 +459,12 @@ for (const typed of [false, true]) {
     await ph.settle();
     pc.setKey(next);
     await pc.pull();
-    assert.deepEqual(pc.view().templates[0].savedInputs.map((s) => s.name), [NAMES[1], NAMES[2]]);
+    const old = typed ? [beside(NAMES[0])] : []; // the text from before, on the device that lost the 鍵
+    assert.deepEqual(pc.view().templates[0].savedInputs.map((s) => s.name), [...old, NAMES[1], NAMES[2]]);
     // The mark is for that text only: more typing makes it 未転記 again.
     ph.type(NAMES[0], "書き足した文");
     await ph.settle(); await pc.pull();
-    assert.equal(pc.view().templates[0].savedInputs.length, 3);
+    assert.equal(pc.view().templates[0].savedInputs.length, 3 + old.length);
   });
 }
 test("基準のない突き合わせ：印を付けた後に書き足した文は、未転記のまま", () => {

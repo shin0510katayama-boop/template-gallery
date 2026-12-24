@@ -9,8 +9,8 @@ const LEGACY_TOKEN_RE = /\{\{slot:[a-zA-Z0-9-]+\}\}/;
 /** @typedef {{id:string,label:string,text:string}} Option */
 /** @typedef {{id:string,label:string,options:Option[]}} Slot */
 /** @typedef {{id:string,label:string,default:string}} Field */
-/** One 枠. `chosen` is explained in report.js.
- * @typedef {{id:string,name:string,group?:string,date?:string,values:Object<string,string>,selections:Object<string,string>,chosen?:Object<string,boolean>,done?:{at:number,savedAt:number},lesson?:Object,savedAt:number}} SavedInput */
+/** One 枠. `chosen` is explained in report.js, `other` in sync-merge.js.
+ * @typedef {{id:string,name:string,group?:string,date?:string,values:Object<string,string>,selections:Object<string,string>,chosen?:Object<string,boolean>,done?:{at:number,savedAt:number},lesson?:Object,other?:string,savedAt:number}} SavedInput */
 /** @typedef {{id:string,title:string,category:string,body:string,slots:Slot[],fields:Field[],savedInputs:SavedInput[],createdAt:number,updatedAt:number}} Template */
 
 /** @type {Template[]} */
@@ -234,7 +234,8 @@ function activeSavedInput(t) {
 }
 
 /** Text from another device that is in the 枠 but not on screen yet: it came while a field
- * had the focus, and the field still shows the older text. Key as in fieldValues. */
+ * had the focus, and the field still shows the older one. Key as in fieldValues.
+ * @type {Map<string,{shown:string,now:string}>} */
 const unseen = new Map();
 
 /** Call when `snap` has just been synced and the screen is left as it is, before applySavedInput. */
@@ -242,22 +243,36 @@ function noteUnseen(t, snap) {
   for (const f of t.fields) {
     const key = `${t.id}:${f.id}`;
     const now = snap.values[f.id] ?? (f.default || "");
-    if (fieldValues.has(key) && fieldValues.get(key) !== now) unseen.set(key, now);
-    // Written over here since, and that is what was synced.
-    else if (unseen.get(key) !== now) unseen.delete(key);
+    const before = unseen.get(key);
+    // Not touched since the last arrival: still showing what it did then.
+    const shown = before && fieldValues.get(key) === before.now ? before.shown : fieldValues.get(key);
+    if (shown !== undefined && shown !== now) unseen.set(key, { shown, now });
+    else unseen.delete(key);
   }
 }
 
-/** Emptying a field removes the older text it shows, never the newer one nobody here has seen. */
-function keepUnseen() {
-  for (const [key, text] of unseen) if (fieldValues.get(key) === "") fieldValues.set(key, text);
+/** Emptying a field removes the older text it shows, never the newer one nobody here has
+ * seen. Writing on from the older text replaces the newer one, which is then kept apart. */
+function keepUnseen(t, snap) {
+  const lost = {};
+  for (const f of t.fields) {
+    const key = `${t.id}:${f.id}`;
+    const text = unseen.get(key);
+    const typed = fieldValues.get(key);
+    if (!text || typed === text.now) continue;
+    if (typed === "" || typed === text.shown) { fieldValues.set(key, text.now); continue; }
+    if (text.now.trim() && !typed.includes(text.now)) lost[f.id] = text.now;
+    unseen.delete(key);
+  }
+  const deletedAt = typeof TemplateSync !== "undefined" ? TemplateSync.state.deleted[`${snap.id}:other`] : 0;
+  t.savedInputs = SyncMerge.keepOther(t, t.savedInputs, snap, lost, snap.selections, deletedAt);
 }
 
 /** Write what is on screen into the 枠 being edited. `picked` is the choice just tapped, if any. */
 function persistActiveSavedInput(t, picked) {
   const snap = activeSavedInput(t);
   if (!snap) return null;
-  keepUnseen();
+  keepUnseen(t, snap);
   const { values, selections: branchSelections } = captureCurrentState(t);
   const decided = !!picked && !Report.isChosen(t, snap, picked);
   // Opening or leaving an entry is not an edit: it must not count as newer.
@@ -451,8 +466,8 @@ function listHtml(t) {
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(s);
   }
-  // Everyone on today's list counts, also those already transcribed.
-  const all = (t ? t.savedInputs : []).filter((s) => FrameVault.dateOf(s) === today && !Roster.isGone(s));
+  // Everyone on today's list counts, also those already transcribed; not a second text of someone.
+  const all = (t ? t.savedInputs : []).filter((s) => FrameVault.dateOf(s) === today && !Roster.isGone(s) && !s.other);
   const written = all.filter((s) => FrameVault.isDone(s) || Report.status(t, s) === "記入済み").length;
   const left = past.filter((s) => !FrameVault.isDone(s) && !SyncMerge.isBlank(t, s)).length;
   const row = (s) => { const mark = FrameVault.isDone(s) ? "転記済み" : Report.status(t, s); return rowHtml(s, mark, !/済み$/.test(mark)); };

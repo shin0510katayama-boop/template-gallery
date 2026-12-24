@@ -6,6 +6,8 @@
 //     deletion (its id in `deleted`, next to the template ids) removes it.
 //   - a deletion loses to text typed since, so input is never thrown away unseen.
 //   - a blank entry never replaces a written one unless it was emptied on purpose.
+//   - when both sides wrote in the same field, the later text stays and the other one is
+//     put in an entry of its own, 「名前（別の端末の文）」 (see keepOther).
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.SyncMerge = factory();
@@ -126,6 +128,47 @@
     return dated(t, out, local, remote);
   }
 
+  /** Texts of `from` that are not in `kept` any more, though `prev` (what both sides last
+   * agreed on, if known) did not have them. One that lives on inside the other is not lost. */
+  function lostTexts(t, prev, from, kept) {
+    const lost = {};
+    for (const id of new Set([...(t.fields || []).map((f) => f.id), ...Object.keys(from.values || {})])) {
+      const text = valueOf(t, from, id);
+      if (text.trim() && text !== valueOf(t, {}, id) && !(prev && text === valueOf(t, prev, id)) && !valueOf(t, kept, id).includes(text)) lost[id] = text;
+    }
+    return lost;
+  }
+
+  /** Keep texts another device's writing displaced from `entry`: in one entry beside it,
+   * marked `other`, which can be read, copied and deleted like any. Returns the new list.
+   * `after` is when such an entry was last deleted, if it was. */
+  function keepOther(t, list, entry, lost, selections, after = 0, now = Date.now()) {
+    if (!Object.keys(lost).length) return list;
+    const id = entry.other ? entry.id : `${entry.id}:other`;
+    const old = list.find((e) => e.id === id);
+    const values = {};
+    for (const f of t.fields || []) values[f.id] = old ? valueOf(t, old, f.id) : "";
+    let news = !old;
+    for (const [k, text] of Object.entries(lost)) {
+      if ((values[k] || "").includes(text)) continue;
+      values[k] = values[k] ? `${values[k]}\n${text}` : text;
+      news = true;
+    }
+    if (!news) return list;
+    // A choice can decide whether a field is shown at all, so one that was made is kept.
+    const chosen = {};
+    for (const s of t.slots || []) {
+      const [mine, theirs] = [old && selectionOf(t, old, s.id), selectionOf(t, { selections }, s.id)];
+      chosen[s.id] = mine && mine !== selectionOf(t, {}, s.id) ? mine : theirs;
+    }
+    const { group, date } = entry;
+    const kept = {
+      ...(old || { id, name: `${entry.name}（別の端末の文）`, ...(group ? { group } : {}), ...(date ? { date } : {}), other: entry.id }),
+      values, selections: chosen, savedAt: Math.max(now, after + 1, ((old && old.savedAt) || 0) + 1),
+    };
+    return old ? list.map((e) => (e === old ? kept : e)) : list.flatMap((e) => (e.id === entry.id ? [e, kept] : [e]));
+  }
+
   function normalize(d) {
     const deleted = d && d.deleted && typeof d.deleted === "object" && !Array.isArray(d.deleted) ? d.deleted : {};
     return { templates: (d && d.templates) || [], deleted };
@@ -173,12 +216,16 @@
       const le = byId(entriesOf(l));
       const re = byId(entriesOf(r));
       const typedSince = (e, prev) => !isBlank(out, e) && !!prev && !sameContent(out, e, prev);
+      const clashes = [];
       out.savedInputs = [];
       for (const e of entriesOf(r)) {
         const mine = le.get(e.id);
         const prev = be.get(e.id);
-        if (mine) out.savedInputs.push(mergeEntry(out, prev, mine, e));
-        else if (!own(fresh, e.id) || typedSince(e, prev) || (!prev && (e.savedAt || 0) > fresh[e.id])) out.savedInputs.push(e);
+        if (mine) {
+          const kept = mergeEntry(out, prev, mine, e);
+          out.savedInputs.push(kept);
+          for (const side of [e, mine]) clashes.push([kept, lostTexts(out, prev, side, kept), side.selections]);
+        } else if (!own(fresh, e.id) || typedSince(e, prev) || (!prev && (e.savedAt || 0) > fresh[e.id])) out.savedInputs.push(e);
       }
       for (const e of entriesOf(l)) {
         if (re.has(e.id)) continue;
@@ -189,6 +236,7 @@
           : !isBlank(out, e) && (e.savedAt || 0) > goneAt);
         if (keep) out.savedInputs.push(e);
       }
+      for (const [e, lost, selections] of clashes) out.savedInputs = keepOther(out, out.savedInputs, e, lost, selections, deleted[`${e.id}:other`], now);
       // Screens older than ver1.16 still go by _mtime, so a new mix has to look newest.
       if (sameTemplate(out, r)) out._mtime = mtime(r);
       else out._mtime = Math.max(mtime(l), mtime(r)) + (sameTemplate(out, l) ? 0 : 1);
@@ -269,5 +317,5 @@
     return out;
   }
 
-  return { TOMBSTONE_TTL, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
+  return { TOMBSTONE_TTL, lostTexts, keepOther, merge, mergeLegacy, nextTrash, sameContent, isBlank, sameTemplate, contentKey, stable, normalize };
 });

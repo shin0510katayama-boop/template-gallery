@@ -45,7 +45,8 @@
    * @returns {{entries:Object[], counts:Object, byKoma:{koma:number,comiru:number,app:number}[]}}
    */
   function plan(t, { date, rows }, deleted = {}, now = Date.now()) {
-    const today = t.savedInputs.filter((e) => FrameVault.dateOf(e) === date);
+    // A text kept apart (`other`, see sync-merge.js) is not a student of its own.
+    const today = t.savedInputs.filter((e) => FrameVault.dateOf(e) === date && !e.other);
     const free = new Set(today);
     const pairs = new Map();
     const waiting = () => rows.filter((r) => !pairs.has(r));

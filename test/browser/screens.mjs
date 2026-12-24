@@ -294,6 +294,38 @@ try {
   assert.equal(await page.locator(".row", { hasText: "架空 ミオ" }).count(), 0);
   step("枠を足す・講を直す・消す");
 
+  // 2台で同じ欄：裏にいる間に届いた文を見ないまま書き足す
+  await synced();
+  const about = await text(".day-head p");
+  await page.click("[data-open=e]");
+  await field("work").tap();
+  const second = w.phone("now");
+  await second.settle();
+  second.type("架空 ソラ", "別の端末で書いた内容", "work");
+  await second.settle();
+  await hide(true);
+  await page.evaluate(() => TemplateSync.sync());
+  await until(async () => (await entryOf("e")).values.work === "別の端末で書いた内容", "裏で受け取らない");
+  await hide(false);
+  await page.keyboard.type("この端末で書いた内容");
+  await field("work").blur();
+  await synced();
+  assert.equal(await field("work").inputValue(), "この端末で書いた内容");
+  await page.click("#screen [data-act=back]");
+  await page.waitForSelector(".top");
+  assert.equal(await text(".day-head p"), about); // still as many students
+  await check("18-一覧（別の端末の文）");
+  await page.locator(".row", { hasText: "架空 ソラ（別の端末の文）" }).click();
+  assert.equal(await field("work").inputValue(), "別の端末で書いた内容");
+  await check("19-別の端末の文");
+  page.once("dialog", (d) => d.accept());
+  await page.click("[data-act=edit]");
+  await page.click("#btn-saved-input-delete");
+  await page.waitForSelector(".top");
+  await synced();
+  assert.equal(await page.locator(".row", { hasText: "別の端末の文" }).count(), 0);
+  step("2台で同じ欄：両方の文が残り、片方は「（別の端末の文）」の枠で読めて、消せる");
+
   // 鍵と設定
   await synced();
   await page.click("[data-go=settings]");
