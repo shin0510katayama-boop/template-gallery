@@ -1,6 +1,6 @@
 // Made-up copies of Comiru's list. "real" has the structure seen on the page itself on a day
-// with six students; the other two are variations it might change to. What a day without
-// students looks like is still a guess. All names, numbers and ids are fictional.
+// with six students; the other two are variations it might change to. emptyDay() has the
+// structure seen on days without students, where the list has no table at all. All names, numbers and ids are fictional.
 export const TIMES = { 4: "17:00-18:10", 5: "18:20-19:30", 6: "19:40-20:50", 7: "21:00-22:10" };
 export const student = (no, name, koma, grade = "高校2年生", subjects = "数IIB 数IA") => ({ no: String(no), name, koma, grade, subjects });
 export const CLASS = [student(90001, "架空 花子", 5), student(90002, "架空 次郎", 5, "中学3年生", "英語"), student(90003, "例示 三郎", 6, "小学6年生", "算数 国語")];
@@ -33,6 +33,23 @@ function realPage(date, byKoma) {
     <table class="table daily-student-table"><thead><tr>${REAL_HEAD.map((h) => `<th>${h}</th>`).join("")}<th><div><div><a href="?edit"><i class="cr cr-edit cr-18"></i></a></div></div>メモ</th></tr></thead><tbody>${rows}</tbody></table>
     <h1>お知らせ</h1><div class="notice"><p>データがありません</p></div></div>`;
 }
+
+const NO_DATA = `<div class="no-data-box no-data-box-8"><i class="cr cr-24 cr-info-circle"></i>データがありません</div>`;
+/** The page on a day without students. `content` is what stands below the heading in the
+ * list's own block; the other lists on the page are empty as well, or have a table. */
+export function emptyDay({ date, content = `<div class="cr-block__content-table"></div>${NO_DATA}`, title = TITLE }) {
+  const other = (name, inside) => `<section class="cr-block"><div class="cr-block__header"><h1>${name}</h1></div><div class="cr-block__content">${inside}</div></section>`;
+  return `<div>${other("お知らせ", NO_DATA)}
+    <section class="cr-block"><form><div class="cr-block__header daily-student"><h1>${title}（${date.replaceAll("-", "/")} 講師：架空　先生）</h1></div>
+      <div class="change-date-block mb-16"><input id="date" type="text" value="${date}"><button>表示</button></div>
+      <div class="header_sub_content"><input type="hidden" value="1"></div>
+      <div class="cr-block__content">${content}</div></form></section>
+    ${other("未読の連絡", NO_DATA)}${other("予定", "<table><tr><th>日付</th><th>氏名</th></tr><tr><td>読まない日</td><td>読まない人</td></tr></table>")}
+    ${other("宿題の提出", NO_DATA)}${other("入退室", "<table><tr><th>読まない表</th></tr></table>")}</div>`;
+}
+/** The list's table alone, for a page where it arrives late. */
+export const listTable = (date, list = CLASS) => /<table[^]*?<\/table>/.exec(page({ date, list }))[0];
+export { NO_DATA };
 
 /** `shape`: "real", "heading" (each 講 has a row of its own) or "merged" (one tall cell per 講). */
 export function page({ date, list = CLASS, shape = "real", body, title = TITLE }) {

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import ComiruReader from "../extension/comiru-reader.js";
 import { parse } from "./mini-dom.mjs";
-import { page, student, rowsOf, CLASS, LOGIN } from "./comiru-page.mjs";
+import { page, emptyDay, listTable, student, rowsOf, CLASS, LOGIN, NO_DATA } from "./comiru-page.mjs";
 
 const DAY = "2026-12-21";
 const read = (html, today = DAY) => ComiruReader.read(parse(html), today);
@@ -30,6 +30,31 @@ test("一覧の外の「データがありません」で0人にしない。実�
 test("0人は「データがありません」があるときだけ", () => {
   assert.deepEqual(read(page({ date: DAY, list: [] })), { ok: true, date: DAY, rows: [] });
   assert.equal(read(page({ date: DAY, body: "" })).code, "empty_unsure");
+});
+test("表がまったく出ない0人の日（実物と同じ作り）を、0人と読む", () => {
+  assert.deepEqual(read(emptyDay({ date: DAY })), { ok: true, date: DAY, rows: [] });
+  assert.equal(read(emptyDay({ date: "2026-12-20" })).code, "date_mismatch");
+  assert.equal(read(emptyDay({ date: DAY, title: "前日の担当生徒一覧" })).code, "no_heading");
+  // 同じ作りの中に表が出ていれば、その表を読む
+  assert.deepEqual(read(emptyDay({ date: DAY, content: listTable(DAY) })).rows, rowsOf(CLASS));
+});
+test("表がないとき、はっきり0人と分からなければ失敗にする", () => {
+  const holder = `<div class="cr-block__content-table"></div>`;
+  const cases = {
+    "ほかの囲みだけが空": holder,
+    "見えない「データがありません」": `${holder}<div style="display:none">${NO_DATA}</div>`,
+    "2つある": NO_DATA + NO_DATA,
+    "ほかの文の一部": "<div>前回のデータがありません</div>",
+    "ほかの文にも出てくる": `${NO_DATA}<p>宿題のデータがありません</p>`,
+    "見出しの違う表がある": `<table><tr><th>コマ</th><th>名前</th></tr><tr><td>5講</td><td>架空　花子</td></tr></table>${NO_DATA}`,
+    "見えない表がある": `<div style="display:none"><table><tr><td>読み込み中</td></tr></table></div>${NO_DATA}`,
+    "別の一覧が同じ囲みにある": `${holder}<h2>お知らせ</h2>${NO_DATA}`,
+  };
+  for (const [name, content] of Object.entries(cases)) assert.equal(read(emptyDay({ date: DAY, content })).code, "no_table", name);
+  // 囲みがなければ、どの一覧のものか分からない
+  assert.equal(read(emptyDay({ date: DAY }).replace(/<(\/?)section/g, "<$1div")).code, "no_table");
+  // 囲みがページ全体でも同じ
+  assert.equal(read(`<section>${emptyDay({ date: DAY }).replace(/<(\/?)section/g, "<$1div")}</section>`).code, "no_table");
 });
 test("読めないときは理由だけを返し、読めた分も渡さない", () => {
   const good = page({ date: DAY, shape: "heading" });
@@ -64,4 +89,25 @@ test("後から表示される一覧は、落ち着くまで待つ", async () =>
   assert.deepEqual((await run(() => 1)).rows, []);
   assert.equal((await run(() => 0)).code, "empty_unsure");
   assert.equal((await run((t) => 2 + (Math.floor(t / 1000) % 2))).code, "still_changing");
+});
+test("表のない0人の日も、6秒変わらないことを確かめてから決める", async () => {
+  const run = async (at) => {
+    let now = 0;
+    const doc = { querySelectorAll: (s) => parse(at(now)).querySelectorAll(s) };
+    const got = await ComiruReader.settled(doc, DAY, { now: () => now, wait: async (ms) => { now += ms; } });
+    return { ...got, at: now };
+  };
+  const none = emptyDay({ date: DAY });
+  const loading = emptyDay({ date: DAY, content: "" });
+  const list = emptyDay({ date: DAY, content: listTable(DAY) });
+  assert.deepEqual(await run(() => none), { ok: true, date: DAY, rows: [], at: 6000 });
+  // 「データがありません」の後から表が出る。空のまま待たされた後に出る
+  assert.deepEqual((await run((t) => (t < 5500 ? none : list))).rows, rowsOf(CLASS));
+  assert.deepEqual((await run((t) => (t < 12000 ? loading : list))).rows, rowsOf(CLASS));
+  // 出た後から数え直す
+  assert.equal((await run((t) => (t < 4000 ? loading : none))).at, 10000);
+  assert.equal((await run(() => loading)).code, "no_table");
+  // 途中でログアウトした
+  assert.equal((await run((t) => (t < 3000 ? none : LOGIN))).code, "login");
+  assert.equal((await run(() => LOGIN)).code, "login");
 });

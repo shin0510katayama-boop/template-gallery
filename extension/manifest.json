@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "担当生徒の取り込み",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Comiruの「本日の担当生徒一覧」を読み、指導報告書アプリの名簿に足します。",
   "minimum_chrome_version": "120",
   "permissions": ["alarms", "storage", "scripting"],

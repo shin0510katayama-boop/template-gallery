@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import FrameVault from "../../frame-vault.js";
 import { world, entry, day, SECRET } from "../harness.mjs";
-import { page as comiruPage, student, CLASS, LOGIN } from "../comiru-page.mjs";
+import { page as comiruPage, emptyDay, listTable, student, CLASS, LOGIN } from "../comiru-page.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXT = path.join(ROOT, "extension");
@@ -28,7 +28,8 @@ const [keyFile, certFile] = ["key.pem", "cert.pem"].map((f) => path.join(profile
 execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test", "-keyout", keyFile, "-out", certFile], { stdio: "ignore" });
 
 let list = CLASS;
-let mode = "list";
+let mode = "list"; // "login", "none" (no students, no table) or "late" (the same, until the table comes)
+const LATE = `<script>setTimeout(()=>{document.querySelector(".daily-student").parentElement.querySelector(".cr-block__content").innerHTML=${JSON.stringify(listTable(day())).replaceAll("</", "<\\/")}},4000)</script>`;
 const asked = [];
 const html = (body) => `<!DOCTYPE html><meta charset="utf-8"><body>${body}</body>`;
 /** @returns {Promise<{status?:number, type?:string, body:string|Buffer, headers?:Object}>} */
@@ -38,7 +39,7 @@ async function answer(req, url, sent) {
     if (url.pathname === "/login") return { body: html(LOGIN) };
     if (url.pathname !== new URL(TOP).pathname) return { status: 404, body: "" };
     // Like the real page, which replaces these and would break a reader sharing its scripts.
-    return { body: html(`<script>String.prototype.trim=()=>"x";Array.prototype.filter=()=>[];document.addEventListener("click",()=>{window.clicked=1})</script>${comiruPage({ date: day(), list })}`) };
+    return { body: html(`<script>String.prototype.trim=()=>"x";Array.prototype.filter=()=>[];document.addEventListener("click",()=>{window.clicked=1})</script>${mode === "list" ? comiruPage({ date: day(), list }) : emptyDay({ date: day() })}${mode === "late" ? LATE : ""}`) };
   }
   if (url.origin !== APP) return { status: 404, body: "" };
   if (url.pathname.startsWith("/api/")) {
@@ -181,6 +182,15 @@ try {
   got = await read();
   assert.deepEqual([got.last.ok, got.last.count], [true, 0]);
   step("0人の日", got);
+  mode = "late";
+  got = await read();
+  assert.deepEqual([got.last.ok, got.last.count], [true, 3]);
+  step("「データがありません」の後から表が出る日は、表を読む", got);
+  mode = "none";
+  got = await read();
+  assert.deepEqual([got.last.ok, got.last.count, got.badge], [true, 0, ""]);
+  step("表がまったく出ない0人の日（実物と同じ作り）", got);
+  mode = "list";
 
   // The structure script must work on the page as it is and give no names away.
   list = CLASS;
