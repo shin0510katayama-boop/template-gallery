@@ -60,17 +60,37 @@
     return Object.values(at).every((i) => i >= 0) ? at : null;
   }
 
-  /** The date in the heading, as YYYY-MM-DD. */
-  function dateOf(doc) {
+  /** The innermost element with the list's heading. */
+  function headingOf(doc) {
     let best = null;
     for (const el of doc.querySelectorAll("h1,h2,h3,h4,h5,h6,div,p,span,caption,legend,strong,b,th,td")) {
       const t = el.textContent;
-      if (!t.includes(HEADING) || (best && t.length >= best.length)) continue;
-      best = t;
+      if (!t.includes(HEADING) || (best && t.length >= best.textContent.length)) continue;
+      best = el;
     }
-    if (!best) return null;
-    const m = /[((](\d{4})[/.\-年](\d{1,2})[/.\-月](\d{1,2})/.exec(best.normalize("NFKC").replace(/\s+/g, "").split(HEADING)[1]);
+    return best;
+  }
+
+  /** The date in the heading, as YYYY-MM-DD. */
+  function dateOf(heading) {
+    if (!heading) return null;
+    const m = /[((](\d{4})[/.\-年](\d{1,2})[/.\-月](\d{1,2})/.exec(heading.textContent.normalize("NFKC").replace(/\s+/g, "").split(HEADING)[1]);
     return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : "";
+  }
+
+  /** On a day without students the list has no table at all, only 「データがありません」 below
+   * its heading. Other lists on the page say the same, so only the block this heading is in
+   * counts, and only if nothing else in there could be the list or belong to another one. */
+  function saysNobody(heading) {
+    let block = heading;
+    while (block && block.tagName !== "SECTION") block = block.parentElement;
+    if (!block || !shown(heading) || block.querySelectorAll("table").length) return false;
+    for (const h of block.querySelectorAll("h1,h2,h3,h4,h5,h6")) if (!h.textContent.includes(HEADING)) return false;
+    const says = [];
+    for (const el of block.querySelectorAll("*")) {
+      if (shown(el) && text(el).includes(EMPTY) && ![...el.children].some((c) => shown(c) && text(c).includes(EMPTY))) says.push(text(el));
+    }
+    return says.length === 1 && says[0] === EMPTY;
   }
 
   function studentOf(row, at, koma, times) {
@@ -91,7 +111,8 @@
 
   /** @returns {{ok:true,date:string,rows:Object[]}|{ok:false,code:string,bad?:number}} */
   function read(doc, today) {
-    const date = dateOf(doc);
+    const heading = headingOf(doc);
+    const date = dateOf(heading);
     if (date === null) return fail([...doc.querySelectorAll("input")].some((i) => i.type === "password") ? "login" : "no_heading");
     if (date === "") return fail("no_date");
     if (date !== today) return fail("date_mismatch");
@@ -124,7 +145,7 @@
         if (student) rows.push(student); else bad++;
       }
     }
-    if (!tables) return fail("no_table");
+    if (!tables) return saysNobody(heading) ? { ok: true, date, rows: [] } : fail("no_table");
     if (bad) return fail("unreadable_row", { bad });
     if (new Set(rows.map((r) => `${r.no}/${r.koma}`)).size !== rows.length) return fail("duplicate_row");
     if (!rows.length && !empty) return fail("empty_unsure");

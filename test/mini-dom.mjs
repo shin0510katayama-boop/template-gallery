@@ -5,6 +5,7 @@ const VOID = /^(input|br|img)$/;
 
 class El {
   constructor(tag, attrs, parent) { Object.assign(this, { tag, attrs, parent, kids: [] }); }
+  get parentElement() { return this.parent; }
   get tagName() { return this.tag.toUpperCase(); }
   get type() { return this.attrs.type || "text"; }
   get colSpan() { return Number(this.attrs.colspan || 1); }
@@ -23,7 +24,7 @@ class El {
     return this.hidden ? this.textContent : walk(this).replace(/ *\n[ \n]*/g, "\n").replace(/^\n|\n$/g, "");
   }
   all() { return this.children.flatMap((c) => [c, ...c.all()]); }
-  querySelectorAll(selector) { const tags = selector.split(","); return this.all().filter((e) => tags.includes(e.tag)); }
+  querySelectorAll(selector) { const tags = selector.split(","); return this.all().filter((e) => selector === "*" || tags.includes(e.tag)); }
   get rows() { return this.children.flatMap((c) => (c.tag === "tr" ? [c] : /^(thead|tbody|tfoot)$/.test(c.tag) ? c.children.filter((r) => r.tag === "tr") : [])); }
   get cells() { return this.children.filter((c) => /^t[dh]$/.test(c.tag)); }
 }
