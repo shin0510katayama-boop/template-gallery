@@ -18,11 +18,14 @@
 
 PCのChromeに入れる拡張機能（`extension/`）で、Comiruの「本日の担当生徒一覧」から今日の枠を用意できます。入れ方と動きは [docs/comiru-extension.md](docs/comiru-extension.md) を参照。
 
+自分のPCとつないだ端末では、「今後の課題」の右に「候補」が出ます。押すと教材と単元だけがPCのGemini（Antigravity）に渡り、文が3つ返ります。つながらないときも、記入・保存・同期はそのまま使えます。始め方・守り・やめ方は [docs/next-focus-suggestions.md](docs/next-focus-suggestions.md) を参照。
+
 ### 直すときの場所
 
 - 使い勝手の決めごと（選択の初期値、転記済みの枠をその日の一覧に残すか）は `report.js` の `RULES`
 - 記入欄の見た目（空・入力中・記入済み）は `field.css` だけで決まる。それ以外の見た目は `style.css`
 - 文の作り方と「記入済み」の決まりは `report.js`。PCの `tools/render-saved-inputs.mjs` も同じものを使う
+- 「今後の課題」の候補は `suggest.js`（送る内容と名前の判定）と `tools/suggest-server.mjs`（PCの受付）
 
 ### サーバー側の設定（Vercel）
 
@@ -48,7 +51,7 @@ node tools/sync-cli.mjs push      # 変更に印を付け、スマホ側の変�
 npm test
 ```
 
-架空のデータと手元の仮サーバーだけを使い、本番の `/api/sync` には触れません。拡張機能を本物のChromiumで通しで動かす試験は `test/browser/extension.mjs`、画面をiPhoneの幅のWebKitで確かめて画像を残す試験は `test/browser/screens.mjs`（どちらもplaywrightが別に要る。使い方はファイルの先頭）。
+架空のデータと手元の仮サーバーだけを使い、本番の `/api/sync` には触れません。拡張機能を本物のChromiumで通しで動かす試験は `test/browser/extension.mjs`、画面をiPhoneの幅のWebKitで確かめて画像を残す試験は `test/browser/screens.mjs`、候補の画面は `test/browser/suggest.mjs`（どれもplaywrightが別に要る。使い方はファイルの先頭）。
 
 ## ローカルで確認する場合
 
