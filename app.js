@@ -1,6 +1,7 @@
 // 指導報告書のアプリ。One screen at a time: 一覧 → 記入 → 完成文, plus 過去 and 設定.
 // The rules for the text and for 「記入済み」 are in report.js, 過去 and 転記済み in
 // frame-vault.js, the list from Comiru in roster.js, and syncing with 設定 in sync.js.
+// What the 候補 may send, and how, is in suggest.js.
 const STORAGE_KEY = "templateCopier.templates.v1";
 const BRACKET_RE = /【([^【】]*)】/g;
 const FIELD_RE = /〔([^〔〕]*)〕/g;
@@ -409,9 +410,11 @@ function openEntry(t) {
   if (editingSavedInput.get(t.id) === (snap ? snap.id : undefined)) return;
   editingSavedInput.delete(t.id);
   clearLiveInputs(t);
+  closeIdeas();
   if (!snap) return;
   applySavedInput(t, snap);
   editingSavedInput.set(t.id, snap.id);
+  if (ideaFields(t)) pcLink.prepare();
 }
 
 const WEEK = "日月火水木金土";
@@ -425,6 +428,7 @@ const timeLabel = (l) => (l && l.start && l.end ? `${l.start} – ${l.end}` : ""
 /** Line icons, drawn on a 24px grid. */
 const ICONS = {
   back: "m15 18-6-6 6-6", next: "m9 18 6-6-6-6", check: "M20 6 9 17l-5-5", go: "M5 12h14m-7-7 7 7-7 7",
+  plus: "M5 12h14M12 5v14", up: "m18 15-6-6-6 6", down: "m6 9 6 6 6-6",
   history: "M3 4v6h6M3.5 9A9 9 0 1 1 4 16M12 7v5l3.5 2.5",
   copy: "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2",
 };
@@ -554,8 +558,13 @@ function entryHtml(t, s) {
     const f = p.field;
     const value = fieldValues.get(`${t.id}:${f.id}`) ?? Report.valueOf(s, f);
     // The placeholder is also what lets field.css tell an empty field from a filled one.
+    const area = `<textarea class="fill" rows="1" data-field="${escapeAttr(f.id)}" placeholder="${escapeAttr(HINTS[p.title] || " ")}"`;
+    if (ideaFields(t)?.next === f) {
+      return `<div class="field has-ideas" data-for="${escapeAttr(f.id)}"><label class="label" for="idea-field">${title}</label>
+      ${area} id="idea-field">${escapeHtml(value)}</textarea><div class="idea-side"></div><div class="ideas" role="status"></div></div>`;
+    }
     return `<label class="field" data-for="${escapeAttr(f.id)}"><span class="label">${title}</span>
-      <textarea class="fill" rows="1" data-field="${escapeAttr(f.id)}" placeholder="${escapeAttr(HINTS[p.title] || " ")}">${escapeHtml(value)}</textarea></label>`;
+      ${area}>${escapeHtml(value)}</textarea></label>`;
   }).join("");
   return `
     ${headHtml(view.from === "past" ? "過去の分" : "一覧", "指導報告書", komaLabel(s))}
@@ -584,6 +593,143 @@ function refreshEntry(t) {
   document.getElementById("entry-status").textContent = status;
   document.getElementById("btn-text").classList.toggle("is-unready", status !== "記入済み");
   screenEl.querySelector(".sync-label").textContent = syncText();
+  refreshIdeas(t);
+}
+
+// ---- 今後の課題の候補 ----
+// Only on a device connected to the PC (設定). Whatever happens here, the fields, saving and
+// syncing go on as if it were not there: a sentence gets in only when its row is tapped.
+const pcLink = Suggest.client({ storage: localStorage, fetch: (...a) => fetch(...a) });
+/** What is open under the field. `phase`: "" | wait | list | missing | name | an error code.
+ * `undo` is there from a tap on a row until the text is changed. */
+let ideas = { phase: "" };
+let ideaCall = null;
+
+function ideaFields(t) {
+  const by = (label) => t.fields.find((f) => f.label.trim() === label);
+  const found = { material: by("教材"), unit: by("単元"), next: by("今後の課題") };
+  return pcLink.linked && found.material && found.unit && found.next ? found : null;
+}
+const typed = (t, f) => fieldValues.get(`${t.id}:${f.id}`) ?? "";
+const ideaSource = (t, f) => Suggest.payload(typed(t, f.material), typed(t, f.unit));
+
+function closeIdeas() {
+  if (ideaCall) ideaCall.abort();
+  ideaCall = null;
+  ideas = { phase: "" };
+}
+
+const IDEA_ERRORS = {
+  unreachable: ["PCにつながりません。手で書けます。", "もう一度", "ask"],
+  failed: ["候補を作れませんでした。手で書けます。", "もう一度", "ask"],
+  too_fast: ["続けては作れません。1分ほど待ってください。", "もう一度", "ask"],
+  day_limit: ["今日の分は使い切りました。手で書けます。"],
+  no_examples: ["PCに手本のファイルがありません。手で書けます。"],
+  wrong_key: ["PCとつなぎ直してください。手で書けます。", "設定", "settings"],
+  too_long: [`教材か単元が長すぎます（${Suggest.MAX}字まで）。`, "教材を直す", "material"],
+};
+/** The line under the field: what it says, the button, what the button does. */
+function ideaLine(source) {
+  if (ideas.phase === "missing") {
+    const none = [["material", "教材"], ["unit", "単元"]].filter(([k]) => !source[k]);
+    return [`先に${none.map(([, x]) => x).join("と")}を入力してください。`, `${none[0][1]}を入力`, none[0][0]];
+  }
+  if (ideas.phase === "name") {
+    const [hit] = ideas.hits;
+    const where = hit.where === "material" ? "教材" : "単元";
+    return hit.whole ? [`${where}に生徒の名前があるので、送りません。`, `${where}を直す`, hit.where]
+      : [`${where}の「${hit.text}」は生徒の名前と同じです。名前なら${where}を直してください。`, "名前ではない", "allow"];
+  }
+  return IDEA_ERRORS[ideas.phase] || IDEA_ERRORS.failed;
+}
+
+/** Draw the button beside the field and what is under it, leaving the field itself alone. */
+function refreshIdeas(t) {
+  const box = screenEl.querySelector(".has-ideas");
+  const f = ideaFields(t);
+  if (!box || !f) return;
+  const source = ideaSource(t, f);
+  const now = typed(t, f.next);
+  if (ideas.undo && ideas.undo.after !== now) ideas = { phase: "" };
+  // Made for another 教材 or 単元: no longer of use.
+  const stale = ideas.source && (ideas.source.material !== source.material || ideas.source.unit !== source.unit);
+  if (stale && !(ideas.phase === "missing" && !(source.material && source.unit))) closeIdeas();
+  const { phase, undo } = ideas;
+  const side = undo ? `<button type="button" class="idea-undo" data-idea="undo">元に戻す</button>`
+    : `<button type="button" class="idea-open" data-idea="toggle" aria-expanded="${!!phase}"><span>候補</span>${icon(phase ? "up" : "down")}</button>`;
+  let under = "";
+  if (phase === "wait") under = `<p class="idea-line"><i class="spin"></i><span class="is-quiet">Gemini が候補を作成中…</span></p>`;
+  else if (phase === "list") {
+    const more = now.trim() ? `<small>末尾に追加</small>` : icon("plus");
+    under = `<div class="idea-list">${ideas.list.map((x, i) => `<button type="button" data-idea="pick" data-n="${i}"><span>${escapeHtml(x)}</span>${more}</button>`).join("")}</div>`;
+  } else if (phase) {
+    const [says, verb, does] = ideaLine(source);
+    under = `<p class="idea-line"><span>${escapeHtml(says)}</span>${verb ? `<button type="button" data-idea="${does}">${escapeHtml(verb)}</button>` : ""}</p>`;
+  }
+  box.classList.toggle("is-open", !!phase);
+  box.classList.toggle("is-used", !!undo);
+  for (const [el, html] of [[box.querySelector(".idea-side"), side], [box.querySelector(".ideas"), under]]) {
+    if (el.drawn !== html) { el.innerHTML = html; el.drawn = html; }
+  }
+}
+
+async function askIdeas(t) {
+  const f = ideaFields(t);
+  closeIdeas();
+  const source = ideaSource(t, f);
+  if (!source.material || !source.unit) { ideas = { phase: "missing", source }; refreshIdeas(t); return; }
+  const call = new AbortController();
+  ideaCall = call;
+  ideas = { phase: "wait", source };
+  refreshIdeas(t);
+  let next;
+  try {
+    const names = templates.flatMap((x) => x.savedInputs.map((s) => s.name));
+    next = { phase: "list", list: await pcLink.ask({ ...source, names, signal: call.signal }) };
+  } catch (e) {
+    next = { phase: e.code || "failed", hits: e.hits };
+  }
+  // Closed, changed or on to another 枠 in the meantime.
+  if (ideaCall !== call) return;
+  ideaCall = null;
+  ideas = { ...next, source };
+  const shown = reportTemplate();
+  if (shown && view.name === "entry") refreshIdeas(shown);
+}
+
+/** The same as typing it, except that the field is not focused: no keyboard comes up. */
+function putNext(t, text) {
+  const f = ideaFields(t).next;
+  const el = document.getElementById("idea-field");
+  el.value = text;
+  fieldValues.set(`${t.id}:${f.id}`, text);
+  cancelAutoSave();
+  persistActiveSavedInput(t);
+  autoGrowTextarea(el);
+}
+
+function onIdea(t, b) {
+  const f = ideaFields(t);
+  if (!f) return;
+  const does = b.dataset.idea;
+  if (does === "ask" || (does === "toggle" && !ideas.phase)) { askIdeas(t); return; }
+  if (does === "settings") { go("settings"); return; }
+  if (does === "material" || does === "unit") {
+    screenEl.querySelector(`[data-field="${CSS.escape(f[does].id)}"]`).focus();
+    return;
+  }
+  if (does === "toggle") closeIdeas();
+  else if (does === "allow") { pcLink.allow(ideas.hits); askIdeas(t); return; } else if (does === "pick") {
+    const before = typed(t, f.next);
+    const after = Suggest.append(before, ideas.list[Number(b.dataset.n)]);
+    ideas = { phase: "", undo: { before, after } };
+    putNext(t, after);
+  } else if (does === "undo") {
+    const { before } = ideas.undo;
+    ideas = { phase: "" };
+    putNext(t, before);
+  }
+  refreshEntry(t);
 }
 
 // ---- 完成文 ----
@@ -643,6 +789,7 @@ screenEl.addEventListener("click", async (e) => {
   if (b.dataset.act === "add") { openSavedInputDialog(null); return; }
   const s = currentEntry(t);
   if (!s) return;
+  if (b.dataset.idea) { onIdea(t, b); return; }
   if (b.dataset.slot) {
     const slot = t.slots.find((x) => x.id === b.dataset.slot);
     selections.set(`${t.id}:${slot.id}`, b.dataset.option);
@@ -1278,12 +1425,40 @@ document.getElementById("btn-saved-input-delete").addEventListener("click", () =
 
 // ---- 設定のうち、ひな形とファイル ----
 function refreshSettings() {
+  refreshLink();
   const t = reportTemplate();
   const others = templates.length - (t ? 1 : 0);
   document.getElementById("btn-template").textContent = t ? "文面を直す" : "ひな形を作る";
   document.getElementById("template-others").hidden = !others;
   document.getElementById("template-others").textContent = `ほかに${others}件のひな形があります。この画面では使いませんが、消さずに残しています。`;
 }
+/** 候補: which PC, and whether this device is connected to it. */
+function refreshLink() {
+  document.getElementById("idea-status").textContent = pcLink.linked ? "PCとつながっています" : "この端末では使っていません";
+  document.getElementById("btn-idea-off").hidden = !pcLink.linked;
+  document.getElementById("idea-form").hidden = pcLink.linked;
+}
+const LINK_ERRORS = {
+  bad_address: "つなぎ先は「名前.ts.net:番号」の形で入れてください", bad_number: "番号は数字6文字です", wrong_number: "番号が違います",
+  no_number: "番号の期限が切れています。PCで作り直してください", unreachable: "PCにつながりません。Tailscaleがオンか確かめてください",
+};
+document.getElementById("idea-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  leaveInput();
+  const number = document.getElementById("idea-number");
+  try {
+    await pcLink.connect(document.getElementById("idea-url").value, number.value);
+    showToast("PCとつなぎました");
+  } catch (err) { showToast(LINK_ERRORS[err.code] || "つなげませんでした"); }
+  number.value = "";
+  refreshLink();
+});
+document.getElementById("btn-idea-off").addEventListener("click", () => {
+  if (!confirm("この端末で候補を使うのをやめますか?\n書いた内容は消えません。")) return;
+  closeIdeas();
+  pcLink.disconnect();
+  refreshLink();
+});
 settingsEl.addEventListener("click", (e) => { if (e.target.closest("[data-act=back]")) goBack(); });
 document.getElementById("btn-template").addEventListener("click", () => {
   const t = reportTemplate();

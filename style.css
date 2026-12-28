@@ -122,6 +122,28 @@ button:disabled { opacity: .4; cursor: default; }
 .under .link { font-size: 12px; }
 .sync-label { margin-left: 12px; }
 
+/* 今後の課題の候補。欄の右に「候補」、下に3文 */
+.has-ideas { grid-template-columns: 110px minmax(0, 1fr) auto; }
+.idea-side { display: flex; border-bottom: 1px solid #b8babc; }
+.idea-side button { min-width: 66px; height: 53px; font-size: 13px; font-weight: 620; white-space: nowrap; }
+.idea-side .idea-open { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-right: 6px; }
+.idea-open::before { position: absolute; left: 0; width: 1px; height: 20px; content: ""; background: #ced0d0; }
+.idea-side .idea-undo { padding-left: 12px; font-size: 12.5px; font-weight: 570; color: var(--quiet); text-align: right; }
+.is-open .idea-side, .is-used :is(.idea-side, .fill), .has-ideas .fill:focus + .idea-side { border-bottom-color: var(--accent); box-shadow: 0 2px 0 var(--accent); }
+.ideas { grid-column: 1 / -1; }
+.idea-list { margin-top: 8px; padding: 0 12px; background: var(--soft); border-radius: 4px; }
+.idea-list button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; padding: 8px 0; font-size: 14px; font-weight: 510; line-height: 1.45; }
+.idea-list button + button { border-top: 1px solid var(--line); }
+.idea-list button > span { min-width: 0; overflow-wrap: anywhere; }
+.idea-list .icon { width: 18px; height: 18px; margin-right: 5px; }
+.idea-list small { flex: none; font-size: 12px; font-weight: 600; }
+.idea-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 61px; padding: 8px 0; font-size: 13px; font-weight: 500; line-height: 1.45; border-bottom: 1px solid var(--line); }
+.idea-line .is-quiet { flex: 1; color: var(--quiet); }
+.idea-line button { flex: none; min-width: 90px; min-height: 44px; padding: 0 12px; font-weight: 600; color: #fff; text-align: center; background: var(--ink); border-radius: 4px; }
+.spin { flex: none; width: 16px; height: 16px; border: 2px solid var(--quiet); border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
+
 /* ---- 完成文 ---- */
 .text-head { display: flex; justify-content: space-between; padding: 21px 0 12px; font-size: 12px; font-weight: 500; color: var(--quiet); }
 .text-head span:first-child { font-weight: 650; }
